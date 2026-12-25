@@ -156,7 +156,7 @@ export function solve(steps: Step[], closing: { dx: number } | null, focalGuess:
   return { focal: perRadian / STRETCH, angles, closed };
 }
 
-const canvasOf = (width: number, height: number) => {
+export const canvasOf = (width: number, height: number) => {
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
@@ -165,8 +165,23 @@ const canvasOf = (width: number, height: number) => {
   return { canvas, ctx };
 };
 
-/** Monta a foto final, já na projeção do tour, com a área coberta nos metadados. */
-export async function composeSweep(slices: HTMLCanvasElement[], steps: Step[], closing: { dx: number } | null, focalGuess: number): Promise<Blob> {
+/** A volta montada, na projeção do tour. */
+export interface Ring {
+  canvas: HTMLCanvasElement;
+  closed: boolean;
+  /** Ângulo coberto na horizontal e limites na vertical, em radianos. */
+  span: number;
+  top: number;
+  bottom: number;
+  scale: number;
+  /** Direção de onde a volta começa a ser contada, e onde ela terminou. */
+  first: number;
+  end: number;
+  /** Lente, em alturas do vídeo. */
+  focal: number;
+}
+
+export async function composeRing(slices: HTMLCanvasElement[], steps: Step[], closing: { dx: number } | null, focalGuess: number): Promise<Ring> {
   const solved = solve(steps, closing, focalGuess);
   const { closed } = solved;
   const sliceHeight = slices[0].height;
@@ -225,14 +240,20 @@ export async function composeSweep(slices: HTMLCanvasElement[], steps: Step[], c
   };
   const turns = closed ? [-1, 0, 1] : [0];
   for (const [i, part] of parts.entries()) {
-    paint(part, turns, false);
+    // As que passam do fim da volta caem sobre o começo: também se desfazem à direita.
+    paint(part, turns, closed && i > 0 && part.heading * scale + (part.slice.width * zoom) / 2 > width);
     if (i % 12 === 11) await new Promise((r) => setTimeout(r)); // deixa a tela respirar
   }
   if (closed) paint(parts[0], turns, true);
+  return { canvas: final.canvas, closed, span, top, bottom, scale, first, end: solved.angles.at(-1)!.heading, focal: solved.focal / GRAY_HEIGHT };
+}
 
+/** Panorâmica pronta para salvar, com a área coberta nos metadados. */
+export async function ringPhoto({ canvas, closed, span, top, scale }: Ring): Promise<Blob> {
+  const { width, height } = canvas;
   const fullHeight = Math.max(height, Math.round(((closed ? width : (width * 2 * Math.PI) / span)) / 2));
   const fullWidth = closed ? width : fullHeight * 2;
-  return writePano(await canvasToJpeg(final.canvas, 0.93), {
+  return writePano(await canvasToJpeg(canvas, 0.93), {
     fullWidth, fullHeight, croppedWidth: width, croppedHeight: height,
     croppedX: Math.round((fullWidth - width) / 2),
     croppedY: Math.max(0, Math.min(fullHeight - height, Math.round((Math.PI / 2 - top) * scale))),

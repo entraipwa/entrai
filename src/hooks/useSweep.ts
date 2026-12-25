@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { cameraDirection, composeSweep, FOCAL_GUESS, FOCAL_GUESS_WIDE, GRAY_HEIGHT, measureShift, pixelsPerRadian, sliceHeightFor, STEP, toGray, turn, type Direction, type Gray, type Step } from '../lib/sweep';
+import { cameraDirection, FOCAL_GUESS, FOCAL_GUESS_WIDE, GRAY_HEIGHT, measureShift, composeRing, pixelsPerRadian, ringPhoto, sliceHeightFor, STEP, toGray, turn, type Direction, type Gray, type Ring, type Step } from '../lib/sweep';
+import { cameraAxes, composeSphere, project, SHOT_PITCH, shotsPerSide, type Shot } from '../lib/sphere';
 
 const DEG = 180 / Math.PI;
 const MIN_DEGREES = 60;
@@ -15,14 +16,42 @@ interface Session {
   raw: number;
   sign: number;
   focalGuess: number;
+  /** 360° completo: a volta sendo montada enquanto a pessoa fotografa teto e chão. */
+  ring?: Promise<Ring>;
+  lens: number;
+  targets: { heading: number; pitch: number }[];
+  shots: Shot[];
+  /** Desde quando o celular está parado sobre a bolinha. */
+  steadySince: number;
+}
+
+/** Bolinha a mirar: posição em alturas do vídeo a partir do centro, ou fora da tela. */
+export interface Target {
+  x: number;
+  y: number;
+  visible: boolean;
+  near: boolean;
+  index: number;
+  total: number;
 }
 type SensorEvent = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<string> };
 
+function mountRing(s: Session): Promise<Ring> {
+  let closing: { dx: number } | null = null;
+  const extra = Math.abs(s.steps.at(-1)!.heading) - 2 * Math.PI;
+  if (extra > -0.1) {
+    const perRadian = pixelsPerRadian(s.steps, s.focalGuess);
+    closing = measureShift(s.firstGray, s.lastGray, perRadian, { dx: s.sign * extra * perRadian, dy: 0 }, { x: Math.ceil(perRadian * 0.13), y: 10 });
+  }
+  return composeRing(s.slices, s.steps, closing, s.focalGuess);
+}
+
 /** Panorâmica guiada: começa com `start`, termina sozinha na volta completa ou com `finish`. */
-export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: (photo: Blob) => void, wide: boolean) {
+export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: (photo: Blob) => void, wide: boolean, full: boolean) {
   const previewRef = useRef<HTMLCanvasElement>(null);
-  const [state, setState] = useState<'idle' | 'running' | 'composing'>('idle');
+  const [state, setState] = useState<'idle' | 'running' | 'aiming' | 'composing'>('idle');
   const [degrees, setDegrees] = useState(0);
+  const [target, setTarget] = useState<Target | null>(null);
   const [hint, setHint] = useState('');
   const [error, setError] = useState('');
   const session = useRef<Session | null>(null);
@@ -45,6 +74,7 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
     session.current = null;
     setState('idle');
     setDegrees(0);
+    setTarget(null);
   }, []);
 
   const finish = useCallback(async () => {
@@ -56,13 +86,16 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
     navigator.vibrate?.([30, 60, 30]);
     try {
       await new Promise((r) => setTimeout(r, 50)); // mostra "Montando" antes do trabalho pesado
-      let closing: { dx: number } | null = null;
-      const extra = Math.abs(s.heading) - 2 * Math.PI;
-      if (extra > -0.1) {
-        const perRadian = pixelsPerRadian(s.steps, s.focalGuess);
-        closing = measureShift(s.firstGray, s.lastGray, perRadian, { dx: s.sign * extra * perRadian, dy: 0 }, { x: Math.ceil(perRadian * 0.13), y: 10 });
+      const ring = await (s.ring ?? mountRing(s));
+      let photo: Blob | null = null;
+      if (ring.closed && s.targets.length && s.shots.length === s.targets.length) {
+        // Se o encaixe falhar neste aparelho, a volta ainda vale como panorâmica.
+        photo = await composeSphere(ring, s.shots.map((shot) => ({ ...shot, heading: shot.heading - s.steps.at(-1)!.heading + ring.end }))).catch((err) => {
+          console.error('360° completo:', err);
+          return null;
+        });
       }
-      const photo = await composeSweep(s.slices, s.steps, closing, s.focalGuess);
+      photo ??= await ringPhoto(ring);
       if (aliveRef.current) onPhotoRef.current(photo);
     } catch (err) {
       console.error('Panorâmica:', err);
@@ -152,7 +185,7 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
         preview.drawImage(slice, (s?.sign ?? 1) < 0 ? pw - x - pieceWidth : x, 0, pieceWidth, ph);
       }
       if (!s || !last) {
-        session.current = { steps: [{ heading: 0, pitch: direction.pitch, shift: null }], slices: [slice], firstGray: gray, lastGray: gray, heading: 0, raw: direction.heading, sign: 0, focalGuess };
+        session.current = { steps: [{ heading: 0, pitch: direction.pitch, shift: null }], slices: [slice], firstGray: gray, lastGray: gray, heading: 0, raw: direction.heading, sign: 0, focalGuess, lens: focalGuess, targets: [], shots: [], steadySince: 0 };
         return;
       }
       const guess = { dx: change * perRadian, dy: -(direction.pitch - last.pitch) * perRadian };
@@ -176,6 +209,49 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
       hintUntil = time + 700; // não pisca entre avisos
       setHint(text);
     };
+    /** Fim da volta no modo completo: passa a mirar o teto e depois o chão. */
+    const aim = (s: Session) => {
+      s.ring = mountRing(s);
+      // Libera a memória das fatias. Um erro só aparece quando a foto for montada.
+      s.ring.then(() => (s.slices = []), () => {});
+      s.lens = pixelsPerRadian(s.steps, s.focalGuess) / GRAY_HEIGHT;
+      const n = shotsPerSide(s.lens);
+      const around = Array.from({ length: n }, (_, i) => (s.sign * i * 2 * Math.PI) / n);
+      s.targets = [...around.map((heading) => ({ heading, pitch: SHOT_PITCH })), ...around.reverse().map((heading) => ({ heading, pitch: -SHOT_PITCH }))];
+      setState('aiming');
+      navigator.vibrate?.([30, 60, 30]);
+    };
+    const shoot = (s: Session, direction: Direction) => {
+      const photo = document.createElement('canvas');
+      photo.height = Math.min(video.videoHeight, 2000);
+      photo.width = Math.round(photo.height * aspect);
+      photo.getContext('2d')!.drawImage(video, 0, 0, photo.width, photo.height);
+      s.shots.push({ ...direction, heading: s.heading, photo });
+      s.steadySince = 0;
+      navigator.vibrate?.(40);
+    };
+    let look: Direction = now as Direction;
+    const aimFrame = (s: Session, direction: Direction, time: number, elapsed: number) => {
+      const goal = s.targets[s.shots.length];
+      const right = turn(s.heading, goal.heading) * DEG;
+      const above = (goal.pitch - direction.pitch) * DEG;
+      const off = Math.hypot(right * Math.cos(direction.pitch), above);
+      const moved = Math.hypot(turn(look.heading, direction.heading) * Math.cos(direction.pitch), direction.pitch - look.pitch) * DEG;
+      speed = speed * 0.8 + (moved / elapsed) * 0.2;
+      const near = off < 5;
+      if (!near || speed > 12) s.steadySince = 0;
+      else if (!s.steadySince) s.steadySince = time;
+      else if (time - s.steadySince > 350) shoot(s, direction);
+      if (s.shots.length === s.targets.length) return void finish();
+
+      const place = project(cameraAxes({ ...direction, heading: s.heading }), goal.heading, goal.pitch, s.lens);
+      setTarget({ x: place?.x ?? 0, y: place ? -place.y : 0, visible: place !== null, near, index: s.shots.length, total: s.targets.length });
+      if (near) say('Segure firme…', time);
+      else if (Math.abs(above) > 12) say(above > 0 ? 'Incline o celular para cima, até a bolinha.' : 'Incline o celular para baixo, até a bolinha.', time);
+      else if (Math.abs(right) > 6) say(`Gire para a ${right > 0 ? 'direita' : 'esquerda'}, até a bolinha.`, time);
+      else say('Coloque a bolinha dentro do círculo.', time);
+      next();
+    };
     const frame = () => {
       const s = session.current;
       if (!running || !s || !now) return;
@@ -185,6 +261,12 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
       s.heading += change;
       const elapsed = Math.max(1, time - previousTime) / 1000;
       previousTime = time;
+      if (s.ring) {
+        const direction = now;
+        aimFrame(s, direction, time, elapsed);
+        look = direction;
+        return;
+      }
       speed = speed * 0.85 + ((Math.abs(change) * DEG) / elapsed) * 0.15;
       const last = s.steps.at(-1)!;
       if (!s.sign && Math.abs(s.heading) >= STEP) s.sign = Math.sign(s.heading);
@@ -199,7 +281,10 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
       else if (now.pitch * DEG < -10) say('Incline o celular um pouco para cima.', time);
       else if (ahead < -3 / DEG) say(`Você voltou. Continue para a ${side}.`, time);
       else say(`Gire devagar para a ${side}, no mesmo lugar.`, time);
-      if (Math.abs(s.heading) >= FULL) return void finish();
+      if (Math.abs(s.heading) >= FULL) {
+        if (!full) return void finish();
+        aim(s);
+      }
       next();
     };
     const next = () => {
@@ -207,7 +292,7 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
       else requestAnimationFrame(frame);
     };
     next();
-  }, [videoRef, cancel, finish, wide]);
+  }, [videoRef, cancel, finish, wide, full]);
 
-  return { state, degrees, hint, error, canFinish: degrees >= MIN_DEGREES, previewRef, start, finish, cancel };
+  return { state, degrees, target, hint, error, canFinish: degrees >= MIN_DEGREES, previewRef, start, finish, cancel };
 }

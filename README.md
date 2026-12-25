@@ -18,7 +18,7 @@ O botão de tocar inicia o passeio automático: gira devagar, fica 12 segundos e
 
 ## Fotografar
 
-Na câmera do app, **Panorâmica** monta a foto enquanto você gira o corpo com o celular em pé: até 360° de volta, com a lente 0,5x quando o navegador a libera (mais chão e teto), usando o sensor de movimento e a comparação entre quadros (`lib/sweep.ts`). **Foto comum** e **Galeria** continuam disponíveis; fotos de câmeras 360° entram pela Galeria.
+Na câmera do app, **360°** faz a volta e depois 8 fotos do teto e do chão, guiadas por bolinhas, com a logo na base (`lib/sphere.ts`; só em aparelhos que liberam a lente 0,5x). **Panorâmica** monta a foto enquanto você gira o corpo com o celular em pé: até 360° de volta, com a lente 0,5x quando o navegador a libera (mais chão e teto), usando o sensor de movimento e a comparação entre quadros (`lib/sweep.ts`). **Foto comum** e **Galeria** continuam disponíveis; fotos de câmeras 360° entram pela Galeria.
 
 ## Vender ou alugar
 
