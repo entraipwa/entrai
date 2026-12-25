@@ -46,6 +46,7 @@ export function RoomStrip({ rooms, currentId, onSelect, onAdd }: Props) {
             className="relative h-18 w-26 shrink-0 overflow-hidden rounded-xl border-2 border-white/40 bg-noite-2 text-left aria-[current]:border-luz"
           >
             {r.thumbnailSrc && <img src={r.thumbnailSrc} alt="" crossOrigin="anonymous" loading="lazy" className="size-full object-cover" />}
+            {r.pending && <span className="absolute top-1 left-1 rounded-md bg-luz px-1.5 text-xs font-bold text-noite">A enviar</span>}
             <span className="absolute inset-x-0 bottom-0 truncate bg-noite/80 px-2 py-1 text-xs font-semibold">{r.name}</span>
           </button>
         ))}

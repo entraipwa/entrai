@@ -3,7 +3,9 @@ import { Link, Route, Routes } from 'react-router';
 import { FullScreenMessage, Loading } from './components/Feedback';
 import { useAuth } from './hooks/useAuth';
 import { isConfigured } from './lib/supabase';
+import { useQueueSync } from './hooks/useQueue';
 import { HousesPage } from './pages/HousesPage';
+import { InvitePage } from './pages/InvitePage';
 import { LoginPage } from './pages/LoginPage';
 import { NewPasswordPage } from './pages/NewPasswordPage';
 
@@ -18,6 +20,7 @@ function Private({ children }: { children: ReactNode }) {
 }
 
 export default function App() {
+  useQueueSync(useAuth().userId);
   if (!isConfigured) {
     return (
       <FullScreenMessage title="Falta ligar o Supabase">
@@ -31,6 +34,7 @@ export default function App() {
         <Route path="/" element={<Private><HousesPage /></Private>} />
         <Route path="/imovel/:houseId" element={<Private><HousePage /></Private>} />
         <Route path="/tour/:shareToken" element={<SharedTourPage />} />
+        <Route path="/convite/:token" element={<Private><InvitePage /></Private>} />
         <Route path="/nova-senha" element={<NewPasswordPage />} />
         <Route
           path="*"

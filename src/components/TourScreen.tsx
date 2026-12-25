@@ -1,4 +1,4 @@
-import { ArrowLeft, Compass, Map as MapIcon, Pause, Play, Undo2 } from 'lucide-react';
+import { ArrowLeft, Compass, History, Map as MapIcon, MessageCircle, Pause, Play, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { floorName } from '../lib/floors';
 import type { Hotspot, SpherePoint, Tour, TourInfoPoint } from '../types';
@@ -30,6 +30,8 @@ interface Props {
   offline: boolean;
   onRefresh: () => Promise<void>;
   onExit?: () => void;
+  /** Botão de WhatsApp do link público. */
+  contactUrl?: string;
   /** Só para o dono. Sem isto a tela é somente leitura. */
   edit?: {
     editing: boolean;
@@ -46,7 +48,7 @@ interface Props {
 const noop = () => {};
 
 /** Tour em tela cheia: usado pelo dono e pelo link público. */
-export function TourScreen({ tour, currentId, onCurrentChange, offline, onRefresh, onExit, edit }: Props) {
+export function TourScreen({ tour, currentId, onCurrentChange, offline, onRefresh, onExit, contactUrl, edit }: Props) {
   const { rooms, hotspots, infoPoints, floorPlans, house } = tour;
   const task = edit?.task ?? null;
   const viewer = useRef<TourViewerHandle>(null);
@@ -56,6 +58,7 @@ export function TourScreen({ tour, currentId, onCurrentChange, offline, onRefres
   const [gyro, setGyro] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [openInfo, setOpenInfo] = useState<TourInfoPoint | null>(null);
+  const [beforeId, setBeforeId] = useState<string | null>(null);
   const [planOpen, setPlanOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const hasMotion = 'DeviceOrientationEvent' in window && window.matchMedia('(pointer: coarse)').matches;
@@ -63,6 +66,9 @@ export function TourScreen({ tour, currentId, onCurrentChange, offline, onRefres
   const room = rooms.find((r) => r.id === currentId) ?? rooms[0];
   const trail = history.filter((id) => rooms.some((r) => r.id === id));
   const previous = trail.at(-1);
+  // Editando, sempre a foto atual: é nela que ficam as portas.
+  const showBefore = beforeId === room.id && Boolean(room.beforeSrc) && !edit?.editing && !task;
+  const shown = showBefore ? { ...room, panoramaSrc: room.beforeSrc!, is_equirectangular: room.before_is_equirectangular } : room;
   const plan = floorPlans.find((p) => p.floor === room.floor && p.imageSrc);
   const autoplay = playing && !edit?.editing && !task && !openInfo && !planOpen;
   const visibleHotspots = task?.hiddenId ? hotspots.filter((h) => h.id !== task.hiddenId) : hotspots;
@@ -122,7 +128,8 @@ export function TourScreen({ tour, currentId, onCurrentChange, offline, onRefres
     <main className="fixed inset-0 overflow-hidden bg-noite text-white">
       <TourViewer
         ref={viewer}
-        room={room}
+        room={shown}
+        bare={showBefore}
         rooms={rooms}
         hotspots={visibleHotspots}
         infoPoints={visibleInfos}
@@ -188,6 +195,16 @@ export function TourScreen({ tour, currentId, onCurrentChange, offline, onRefres
               <Undo2 className="size-5 shrink-0" aria-hidden /> <span className="truncate">Voltar: {rooms.find((r) => r.id === previous)?.name}</span>
             </button>
           ) : <span />}
+          <div className="flex gap-2">
+            {room.beforeSrc && !edit?.editing && (
+              <button type="button" className="flutua text-sm" aria-pressed={showBefore} onClick={() => setBeforeId(showBefore ? null : room.id)}>
+                <History className="size-5 shrink-0" aria-hidden /> {showBefore ? 'Ver agora' : 'Ver antes'}
+              </button>
+            )}
+            {contactUrl && (
+              <a className="flutua pointer-events-auto" href={contactUrl} target="_blank" rel="noopener noreferrer" aria-label="Falar no WhatsApp"><MessageCircle className="size-5" aria-hidden /></a>
+            )}
+          </div>
         </div>
         {(notice || edit?.editing) && (
           <p role="status" className="mx-3 mt-2 rounded-xl bg-luz px-4 py-2.5 text-center text-sm font-semibold text-noite">

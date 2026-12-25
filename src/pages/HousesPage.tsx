@@ -1,48 +1,69 @@
-import { DoorOpen, LogOut, Plus } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { CloudUpload, DoorOpen, LogOut, Plus, Users } from 'lucide-react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ErrorText } from '../components/Feedback';
 import { Sheet } from '../components/Sheet';
 import { useAuth } from '../hooks/useAuth';
-import { createHouse, errorMessage, listHouses } from '../lib/api';
+import { useOnSent, usePending } from '../hooks/useQueue';
+import { createHouse, errorMessage, isNetworkError, listHouses } from '../lib/api';
+import { APP_NAME, LOGO } from '../lib/brand';
 import { forgetEverything, recall, remember } from '../lib/offline';
+import { discard, enqueue } from '../lib/queue';
 import { supabase } from '../lib/supabase';
 import type { HouseSummary } from '../types';
 
 export function HousesPage() {
   const { userId } = useAuth();
   const navigate = useNavigate();
+  const pending = usePending(userId);
   const [houses, setHouses] = useState<HouseSummary[] | null>(null);
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
 
-  useEffect(() => {
-    let cancelled = false;
+  const load = useCallback(() => {
     const key = `imoveis:${userId}`;
     listHouses(userId!)
       .then((list) => {
-        if (cancelled) return;
         remember(key, list);
         setHouses(list);
+        setError('');
       })
       .catch((err) => {
-        if (cancelled) return;
-        setHouses(recall<HouseSummary[]>(key));
+        setHouses((current) => current ?? recall<HouseSummary[]>(key));
         setError(errorMessage(err));
       });
-    return () => { cancelled = true; };
   }, [userId]);
+  useEffect(load, [load]);
+  useOnSent(load);
+
+  const waitingRooms = pending.filter((p) => p.kind === 'room');
+  const refused = pending.filter((p) => p.error);
+  const list: HouseSummary[] = [
+    ...pending
+      .flatMap((p) => (p.kind === 'house' && !houses?.some((h) => h.id === p.id) ? [{ id: p.id, title: p.title, shared: false, roomCount: 0, coverSrc: null }] : []))
+      .reverse(),
+    ...(houses ?? []),
+  ].map((h) => ({ ...h, roomCount: h.roomCount + waitingRooms.filter((p) => p.room.houseId === h.id).length }));
 
   async function create(e: FormEvent) {
     e.preventDefault();
-    if (!title.trim()) return;
+    const name = title.trim();
+    if (!name || !userId) return;
     setBusy(true);
     setFormError('');
+    const id = crypto.randomUUID();
     try {
-      navigate(`/imovel/${await createHouse(title)}`);
+      try {
+        await createHouse(id, name);
+      } catch (err) {
+        if (!isNetworkError(err)) throw err;
+        await enqueue({ kind: 'house', id, userId, createdAt: Date.now(), title: name });
+      }
+      navigate(`/imovel/${id}`);
     } catch (err) {
       setFormError(errorMessage(err));
       setBusy(false);
@@ -58,15 +79,32 @@ export function HousesPage() {
     <div className="mx-auto min-h-dvh max-w-5xl px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-28">
       <header className="flex items-center justify-between">
         <span className="flex items-center gap-2.5 text-lg font-extrabold">
-          <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" className="size-9 rounded-lg" /> EntraAí
+          <img src={LOGO} alt="" className="size-10" /> {APP_NAME}
         </span>
-        <button type="button" className="btn px-3 hover:bg-linha/60" onClick={signOut}><LogOut className="size-5" aria-hidden /> Sair</button>
+        <button type="button" className="btn px-3 hover:bg-linha/60" onClick={() => (pending.length ? setLeaving(true) : void signOut())}><LogOut className="size-5" aria-hidden /> Sair</button>
       </header>
       <main>
         <h1 className="mt-6 mb-5 text-3xl font-extrabold tracking-tight">Meus imóveis</h1>
+        {pending.length > 0 && (
+          <div role="status" className="mb-4 flex items-start gap-3 rounded-2xl bg-luz/30 p-4">
+            <CloudUpload className="size-6 shrink-0" aria-hidden />
+            <div>
+              <p className="font-semibold">
+                {waitingRooms.length === 0 ? 'Imóvel esperando para ser enviado' : waitingRooms.length === 1 ? '1 foto esperando para subir' : `${waitingRooms.length} fotos esperando para subir`}
+              </p>
+              <p className="text-sm">Está tudo guardado neste aparelho e sobe sozinho quando houver internet.</p>
+              {refused.map((p) => (
+                <p key={p.id} className="mt-2 text-sm text-perigo">
+                  {p.kind === 'house' ? p.title : p.room.name}: {p.error}{' '}
+                  <button type="button" className="min-h-11 font-semibold underline underline-offset-4" onClick={() => void discard(p.id)}>Descartar</button>
+                </p>
+              ))}
+            </div>
+          </div>
+        )}
         <ErrorText>{error}</ErrorText>
-        {!houses && !error && <p role="status" className="text-musgo">Carregando…</p>}
-        {houses?.length === 0 && (
+        {!houses && !error && navigator.onLine && <p role="status" className="text-musgo">Carregando…</p>}
+        {houses?.length === 0 && list.length === 0 && (
           <div className="rounded-3xl bg-noite p-8 text-white">
             <DoorOpen className="size-10 text-luz" aria-hidden />
             <h2 className="mt-4 text-xl font-bold">Comece pelo primeiro imóvel</h2>
@@ -74,7 +112,7 @@ export function HousesPage() {
           </div>
         )}
         <ul className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {houses?.map((h) => (
+          {list.map((h) => (
             <li key={h.id}>
               <Link to={`/imovel/${h.id}`} className="block overflow-hidden rounded-3xl border border-linha bg-white transition-shadow hover:shadow-lg">
                 <span className="grid h-44 place-items-center bg-noite-2 text-luz">
@@ -82,7 +120,10 @@ export function HousesPage() {
                 </span>
                 <span className="block p-4">
                   <span className="block truncate text-lg font-bold">{h.title}</span>
-                  <span className="text-sm text-musgo">{h.roomCount === 0 ? 'Nenhum cômodo ainda' : h.roomCount === 1 ? '1 cômodo' : `${h.roomCount} cômodos`}</span>
+                  <span className="flex items-center gap-1.5 text-sm text-musgo">
+                    {h.shared && <><Users className="size-4" aria-hidden /> Equipe, </>}
+                    {h.roomCount === 0 ? 'nenhum cômodo ainda' : h.roomCount === 1 ? '1 cômodo' : `${h.roomCount} cômodos`}
+                  </span>
                 </span>
               </Link>
             </li>
@@ -102,6 +143,15 @@ export function HousesPage() {
             <ErrorText>{formError}</ErrorText>
             <button type="submit" className="btn-luz w-full" disabled={busy}>{busy ? 'Criando…' : 'Criar imóvel'}</button>
           </form>
+        </Sheet>
+      )}
+      {leaving && (
+        <Sheet title="Ainda há fotos por enviar" onClose={() => setLeaving(false)}>
+          <p>Elas continuam guardadas neste aparelho e só sobem quando você entrar de novo com esta mesma conta.</p>
+          <div className="mt-4 flex gap-2">
+            <button type="button" className="btn-luz flex-1" onClick={() => setLeaving(false)}>Continuar aqui</button>
+            <button type="button" className="btn-borda flex-1" onClick={() => void signOut()}>Sair mesmo assim</button>
+          </div>
         </Sheet>
       )}
     </div>

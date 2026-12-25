@@ -1,5 +1,5 @@
 import { Camera, DoorOpen, Ellipsis, Info, Pencil, Share2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { EditRoomSheet } from '../components/EditRoomSheet';
 import { FullScreenMessage, Loading } from '../components/Feedback';
@@ -8,22 +8,27 @@ import { HotspotSheet } from '../components/HotspotSheet';
 import { HouseSheet } from '../components/HouseSheet';
 import { InfoEditSheet } from '../components/InfoEditSheet';
 import { NewRoomSheet } from '../components/NewRoomSheet';
+import { PendingRoomSheet } from '../components/PendingRoomSheet';
 import { ReplacePhotoSheet } from '../components/ReplacePhotoSheet';
 import { RoomCameraModal } from '../components/RoomCameraModal';
 import { ShareSheet } from '../components/ShareSheet';
+import { StatsSheet } from '../components/StatsSheet';
+import { TeamSheet } from '../components/TeamSheet';
 import { Sheet } from '../components/Sheet';
 import { TourScreen, type TourTask } from '../components/TourScreen';
 import { useAuth } from '../hooks/useAuth';
+import { useOnSent, usePending } from '../hooks/useQueue';
 import { useTour } from '../hooks/useTour';
 import { createHotspot, errorMessage, loadTour, moveInfoPoint, updateHotspot } from '../lib/api';
 import { forget } from '../lib/offline';
-import type { Hotspot, SpherePoint, TourInfoPoint } from '../types';
+import { listPending, type PendingRoom } from '../lib/queue';
+import type { Hotspot, SpherePoint, Tour, TourInfoPoint, TourRoom } from '../types';
 
 type Panel =
-  | { kind: 'menu' | 'share' | 'house' | 'room' | 'plan' }
+  | { kind: 'menu' | 'share' | 'house' | 'room' | 'plan' | 'pending' | 'team' | 'stats' }
   /** replaceId: a foto substitui a de um cômodo que já existe. */
-  | { kind: 'camera'; replaceId?: string }
-  | { kind: 'photo'; photo: Blob; replaceId?: string }
+  | { kind: 'camera'; replaceId?: string; mode?: 'photo' | 'before' }
+  | { kind: 'photo'; photo: Blob; replaceId?: string; mode?: 'photo' | 'before' }
   | { kind: 'point'; point: SpherePoint }
   | { kind: 'info'; target: { point: SpherePoint } | { info: TourInfoPoint } }
   | { kind: 'hotspot'; target: { point: SpherePoint } | { hotspot: Hotspot } };
@@ -33,12 +38,51 @@ type Task =
   | { kind: 'arrival' | 'move-hotspot'; hotspot: Hotspot }
   | { kind: 'move-info'; info: TourInfoPoint };
 
+/** Imóvel criado sem internet: existe só no aparelho até a fila subir. */
+async function loadTourOrPending(houseId: string, userId: string): Promise<Tour> {
+  const queue = await listPending(userId).catch(() => []);
+  const local = queue.find((p) => p.kind === 'house' && p.id === houseId);
+  if (local?.kind !== 'house') return loadTour(houseId, userId);
+  return {
+    house: { id: houseId, title: local.title, description: '', purpose: null, price: null, area: null, bedrooms: null, bathrooms: null, parking: null, neighborhood: '', whatsapp: '' },
+    rooms: [], hotspots: [], infoPoints: [], floorPlans: [], canEdit: true, isOwner: true,
+  };
+}
+
+/** Cômodos da fila com links locais para as fotos. */
+function usePendingRooms(items: PendingRoom[]): TourRoom[] {
+  const key = items.map((i) => i.id).join();
+  const [urls, setUrls] = useState<{ id: string; panorama: string; thumbnail: string }[]>([]);
+  // Depende só dos ids: as fotos de um item nunca mudam.
+  useEffect(() => {
+    const created = items.map((i) => ({ id: i.id, panorama: URL.createObjectURL(i.room.photo.panorama), thumbnail: URL.createObjectURL(i.room.photo.thumbnail) }));
+    setUrls(created);
+    return () => {
+      // Espera a tela trocar para a foto do servidor antes de soltar a local.
+      setTimeout(() => created.forEach((u) => [u.panorama, u.thumbnail].forEach((url) => URL.revokeObjectURL(url))), 10_000);
+    };
+  }, [key]);
+  return items.flatMap(({ id, room }) => {
+    const url = urls.find((u) => u.id === id);
+    return url ? [{
+      id, house_id: room.houseId, name: room.name, floor: room.floor, tags: room.tags, sort_order: room.sortOrder,
+      is_equirectangular: room.isEquirectangular, panorama_url: '', thumbnail_url: '', plan_x: null, plan_y: null,
+      before_url: null, before_is_equirectangular: false, beforeSrc: null,
+      panoramaSrc: url.panorama, thumbnailSrc: url.thumbnail, pending: true,
+    }] : [];
+  });
+}
+
 export default function HousePage() {
   const houseId = useParams().houseId!;
   const { userId } = useAuth();
   const navigate = useNavigate();
   const cacheKey = `tour:${userId}:${houseId}`;
-  const { tour, error, offline, reload } = useTour(cacheKey, () => loadTour(houseId, userId!));
+  const { tour: sent, error, offline, reload } = useTour(cacheKey, () => loadTourOrPending(houseId, userId!));
+  const queue = usePending(userId);
+  const waiting = queue.filter((p): p is PendingRoom => p.kind === 'room' && p.room.houseId === houseId);
+  const pendingRooms = usePendingRooms(waiting);
+  useOnSent(reload);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -50,11 +94,16 @@ export default function HousePage() {
   if (error) {
     return <FullScreenMessage title="Não deu para abrir o imóvel" action={<Link className="btn-luz" to="/">Voltar aos imóveis</Link>}>{error}</FullScreenMessage>;
   }
-  if (!tour) return <Loading />;
+  if (!sent) return <Loading />;
+  const tour: Tour = {
+    ...sent,
+    rooms: [...sent.rooms, ...pendingRooms.filter((p) => !sent.rooms.some((r) => r.id === p.id))].sort((a, b) => a.floor - b.floor || a.sort_order - b.sort_order),
+  };
 
   const { rooms, house, canEdit } = tour;
   const current = rooms.find((r) => r.id === currentId) ?? rooms[0];
 
+  const currentPending = waiting.find((p) => p.id === current?.id);
   const nameOf = (id: string) => rooms.find((r) => r.id === id)?.name ?? '';
 
   function startTask(next: Task) {
@@ -123,7 +172,7 @@ export default function HousePage() {
             onAdd: () => setPanel({ kind: 'camera' }),
             task: describeTask(),
             focus,
-            onPickPoint: (point) => setPanel({ kind: 'point', point }),
+            onPickPoint: (point) => setPanel(current.pending ? { kind: 'pending' } : { kind: 'point', point }),
             onPickInfo: (info) => setPanel({ kind: 'info', target: { info } }),
             onPickHotspot: (hotspot) => setPanel({ kind: 'hotspot', target: { hotspot } }),
             actions: (
@@ -155,18 +204,21 @@ export default function HousePage() {
       {panel?.kind === 'menu' && current && (
         <Sheet title="Opções" onClose={close}>
           <div className="grid gap-2">
-            <button type="button" className="btn-borda justify-start" onClick={() => setPanel({ kind: 'room' })}>Editar este cômodo</button>
-            <button type="button" className="btn-borda justify-start" onClick={() => setPanel({ kind: 'plan' })}>Planta deste andar</button>
+            <button type="button" className="btn-borda justify-start" onClick={() => setPanel({ kind: current.pending ? 'pending' : 'room' })}>Editar este cômodo</button>
+            {!current.pending && <button type="button" className="btn-borda justify-start" onClick={() => setPanel({ kind: 'plan' })}>Planta deste andar</button>}
             <button type="button" className="btn-borda justify-start" onClick={() => setPanel({ kind: 'house' })}>Dados do imóvel</button>
+            <button type="button" className="btn-borda justify-start" onClick={() => setPanel({ kind: 'stats' })}>Visitas</button>
+            <button type="button" className="btn-borda justify-start" onClick={() => setPanel({ kind: 'team' })}>Equipe</button>
           </div>
         </Sheet>
       )}
-      {panel?.kind === 'camera' && <RoomCameraModal onClose={close} onPhoto={(photo) => setPanel({ kind: 'photo', photo, replaceId: panel.replaceId })} />}
+      {panel?.kind === 'camera' && <RoomCameraModal onClose={close} onPhoto={(photo) => setPanel({ kind: 'photo', photo, replaceId: panel.replaceId, mode: panel.mode })} />}
       {panel?.kind === 'photo' && panel.replaceId && current && (
         <ReplacePhotoSheet
           room={rooms.find((r) => r.id === panel.replaceId) ?? current}
           photo={panel.photo}
-          onRetake={() => setPanel({ kind: 'camera', replaceId: panel.replaceId })}
+          mode={panel.mode ?? 'photo'}
+          onRetake={() => setPanel({ kind: 'camera', replaceId: panel.replaceId, mode: panel.mode })}
           onChanged={reload}
           onClose={close}
         />
@@ -180,10 +232,12 @@ export default function HousePage() {
         </Sheet>
       )}
       {panel?.kind === 'info' && current && <InfoEditSheet room={current} target={panel.target} onMove={(info) => startTask({ kind: 'move-info', info })} onChanged={reload} onClose={close} />}
-      {panel?.kind === 'plan' && current && <FloorPlanSheet tour={tour} room={current} onChanged={reload} onClose={close} />}
+      {panel?.kind === 'plan' && current && <FloorPlanSheet tour={sent} room={current} onChanged={reload} onClose={close} />}
       {panel?.kind === 'photo' && !panel.replaceId && (
         <NewRoomSheet
+          userId={userId!}
           houseId={house.id}
+          housePending={queue.some((p) => p.id === houseId)}
           photo={panel.photo}
           defaultFloor={current?.floor ?? 1}
           sortOrder={Math.max(-1, ...rooms.map((r) => r.sort_order)) + 1}
@@ -199,7 +253,7 @@ export default function HousePage() {
       {panel?.kind === 'hotspot' && current && (
         <HotspotSheet
           fromRoom={current}
-          rooms={rooms}
+          rooms={rooms.filter((r) => !r.pending)}
           target={panel.target}
           onCreated={(toRoomId) => {
             const hasReturn = tour.hotspots.some((h) => h.from_room_id === toRoomId && h.to_room_id === current.id);
@@ -212,7 +266,21 @@ export default function HousePage() {
           onClose={close}
         />
       )}
-      {panel?.kind === 'room' && current && <EditRoomSheet key={current.id} room={current} siblings={rooms.filter((r) => r.floor === current.floor)} onReplacePhoto={() => setPanel({ kind: 'camera', replaceId: current.id })} onChanged={reload} onClose={close} />}
+      {panel?.kind === 'room' && current && <EditRoomSheet key={current.id} room={current} siblings={rooms.filter((r) => r.floor === current.floor && !r.pending)} onReplacePhoto={(mode) => setPanel({ kind: 'camera', replaceId: current.id, mode })} onChanged={reload} onClose={close} />}
+      {panel?.kind === 'pending' && currentPending && <PendingRoomSheet item={currentPending} onClose={close} />}
+      {panel?.kind === 'stats' && <StatsSheet houseId={house.id} onClose={close} />}
+      {panel?.kind === 'team' && (
+        <TeamSheet
+          house={house}
+          userId={userId!}
+          isOwner={tour.isOwner}
+          onClose={close}
+          onLeft={() => {
+            forget(cacheKey);
+            navigate('/', { replace: true });
+          }}
+        />
+      )}
       {panel?.kind === 'share' && <ShareSheet houseId={house.id} title={house.title} onClose={close} />}
       {panel?.kind === 'house' && (
         <HouseSheet

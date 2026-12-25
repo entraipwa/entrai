@@ -24,6 +24,8 @@ interface Props {
   infoPoints: TourInfoPoint[];
   /** Ao abrir o cômodo, olha para cá em vez da vista de chegada. */
   focus?: SpherePoint | null;
+  /** Sem portas nem informações (foto de "antes"). */
+  bare: boolean;
   editing: boolean;
   /** Escolhendo um ponto ou uma vista: os marcadores não respondem ao toque. */
   markersLocked: boolean;
@@ -75,11 +77,13 @@ function markerElement(icon: string, className: string, name: string, descriptio
 }
 
 export function TourViewer(props: Props) {
-  const { ref, room, rooms, hotspots, infoPoints, editing, playing, onRefresh } = props;
+  const { ref, room, rooms, hotspots, infoPoints, bare, editing, playing, onRefresh } = props;
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Viewer | null>(null);
   const loadedRef = useRef<string | null>(null);
   const leavingRef = useRef(false);
+  /** Cômodo que está ou estava na tela, para manter a direção ao trocar só a foto. */
+  const shownRef = useRef<string | null>(null);
   /** Porta usada na última troca de cômodo. */
   const usedDoorRef = useRef<string | null>(null);
   const [loadedId, setLoadedId] = useState<string | null>(null);
@@ -124,13 +128,14 @@ export function TourViewer(props: Props) {
       minFov: MIN_FOV,
       maxFov: 90,
       moveInertia: true,
-      canvasBackground: '#0d2b26',
+      canvasBackground: '#111c3a',
       loadingTxt: '',
       lang: { loadError: ' ' },
       plugins: [MarkersPlugin, GyroscopePlugin.withConfig({ touchmove: true }), VisibleRangePlugin.withConfig({ usePanoData: true }), AutorotatePlugin.withConfig({ autostartOnIdle: false, autostartDelay: null as never, autorotateSpeed: '1.5rpm' })],
     });
     viewerRef.current = viewer;
     loadedRef.current = null;
+    shownRef.current = null;
     leavingRef.current = false;
 
     viewer.addEventListener('click', ({ data }) => {
@@ -161,7 +166,9 @@ export function TourViewer(props: Props) {
     let cancelled = false;
     const { room, hotspots } = live.current;
     const previous = loadedRef.current;
-    const view = live.current.focus ?? arrivalView(room, previous, usedDoorRef.current, hotspots);
+    const samePlace = shownRef.current === room.id;
+    const view = samePlace ? viewer.getPosition() : (live.current.focus ?? arrivalView(room, previous, usedDoorRef.current, hotspots));
+    const zoom = samePlace ? viewer.getZoomLevel() : 20;
     usedDoorRef.current = null;
 
     viewer.getPlugin<MarkersPlugin>(MarkersPlugin).clearMarkers();
@@ -179,13 +186,14 @@ export function TourViewer(props: Props) {
           return pano;
         },
         position: view,
-        zoom: 20,
+        zoom,
         transition: previous && !reducedMotion() ? { effect: 'fade', rotation: false, speed: 500 } : false,
         showLoader: true,
       });
       if (cancelled || shown === false) return;
       viewer.setOption('maxFov', maxFov);
       loadedRef.current = room.id;
+      shownRef.current = room.id;
       setLoadedId(room.id);
     };
     load().catch((err) => {
@@ -201,6 +209,7 @@ export function TourViewer(props: Props) {
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || loadedId !== room.id) return;
+    if (bare) return viewer.getPlugin<MarkersPlugin>(MarkersPlugin).clearMarkers();
     const names = new Map(rooms.map((r) => [r.id, r.name]));
     const markers = hotspots
       .filter((h) => h.from_room_id === room.id && names.has(h.to_room_id))
@@ -227,7 +236,7 @@ export function TourViewer(props: Props) {
           anchor: 'center center',
         })),
     ]);
-  }, [loadedId, room.id, rooms, hotspots, infoPoints, editing]);
+  }, [loadedId, room.id, rooms, hotspots, infoPoints, bare, editing]);
 
   // Passeio automático: gira devagar e avisa a hora de trocar de cômodo.
   useEffect(() => {

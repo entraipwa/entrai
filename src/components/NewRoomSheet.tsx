@@ -1,15 +1,19 @@
 import { LoaderCircle, Sparkles } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { usePreparedPhoto } from '../hooks/usePreparedPhoto';
-import { createRoom, errorMessage, suggestRoom } from '../lib/api';
+import { createRoom, errorMessage, isNetworkError, suggestRoom } from '../lib/api';
 import { toSmallBase64 } from '../lib/image';
+import { enqueue } from '../lib/queue';
 import { ErrorText } from './Feedback';
 import { PhotoPreview } from './PhotoPreview';
 import { parseTags, RoomFields, type RoomDraft } from './RoomFields';
 import { Sheet } from './Sheet';
 
 interface Props {
+  userId: string;
   houseId: string;
+  /** O imóvel também está na fila: a foto precisa esperar por ele. */
+  housePending: boolean;
   photo: Blob;
   defaultFloor: number;
   sortOrder: number;
@@ -18,7 +22,7 @@ interface Props {
   onClose: () => void;
 }
 
-export function NewRoomSheet({ houseId, photo, defaultFloor, sortOrder, onSaved, onRetake, onClose }: Props) {
+export function NewRoomSheet({ userId, houseId, housePending, photo, defaultFloor, sortOrder, onSaved, onRetake, onClose }: Props) {
   const { prepared, preview, error: photoError } = usePreparedPhoto(photo);
   const [draft, setDraft] = useState<RoomDraft>({ name: '', floor: defaultFloor, tags: '', isEquirectangular: false });
   const [busy, setBusy] = useState<'' | 'ai' | 'saving'>('');
@@ -47,10 +51,22 @@ export function NewRoomSheet({ houseId, photo, defaultFloor, sortOrder, onSaved,
     setBusy('saving');
     setError('');
     try {
-      const id = await createRoom({
+      const id = crypto.randomUUID();
+      const createdAt = Date.now();
+      const room = {
         houseId, sortOrder, photo: prepared,
         name: draft.name, floor: draft.floor, tags: parseTags(draft.tags), isEquirectangular: draft.isEquirectangular,
-      });
+      };
+      const saveForLater = () => enqueue({ kind: 'room', id, userId, createdAt, room });
+      if (housePending) await saveForLater();
+      else {
+        try {
+          await createRoom(id, room, createdAt);
+        } catch (err) {
+          if (!isNetworkError(err)) throw err;
+          await saveForLater();
+        }
+      }
       await onSaved(id);
     } catch (err) {
       setError(errorMessage(err));

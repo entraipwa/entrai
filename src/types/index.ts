@@ -2,9 +2,22 @@ export interface House {
   id: string;
   title: string;
   description: string;
+  purpose: 'venda' | 'aluguel' | 'temporada' | null;
+  price: number | null;
+  area: number | null;
+  bedrooms: number | null;
+  bathrooms: number | null;
+  parking: number | null;
+  neighborhood: string;
+  /** Só números, com código do país. */
+  whatsapp: string;
 }
 
-export interface HouseSummary extends House {
+export interface HouseSummary {
+  id: string;
+  title: string;
+  /** De outra pessoa, que convidou esta conta. */
+  shared: boolean;
   roomCount: number;
   coverSrc: string | null;
 }
@@ -23,12 +36,18 @@ export interface Room {
   /** Posição na planta do andar, de 0 a 1. */
   plan_x: number | null;
   plan_y: number | null;
+  /** Foto antiga do mesmo cômodo, para comparar. */
+  before_url: string | null;
+  before_is_equirectangular: boolean;
 }
 
 /** Cômodo com os links temporários prontos para exibir. */
 export interface TourRoom extends Room {
   panoramaSrc: string;
   thumbnailSrc: string;
+  beforeSrc: string | null;
+  /** Ainda no aparelho, esperando internet. */
+  pending?: boolean;
 }
 
 export interface Hotspot {
@@ -72,7 +91,31 @@ export interface Tour {
   hotspots: Hotspot[];
   infoPoints: TourInfoPoint[];
   floorPlans: TourFloorPlan[];
+  /** Dono ou equipe. */
   canEdit: boolean;
+  isOwner: boolean;
+  /** Prazo do link público. */
+  expiresAt?: string | null;
+}
+
+export interface ShareLink {
+  id: string;
+  label: string;
+  token: string;
+  active: boolean;
+  expires_at: string | null;
+  has_password: boolean;
+}
+
+export interface Member {
+  user_id: string;
+  email: string;
+}
+
+export interface Stats {
+  visits: number;
+  byLink: { id: string; label: string; visits: number }[];
+  byRoom: { id: string; name: string; views: number }[];
 }
 
 export interface SpherePoint {

@@ -20,15 +20,15 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+      includeAssets: ['favicon.png', 'logo.webp', 'apple-touch-icon.png'],
       manifest: {
-        name: 'EntraAí: tour virtual 360°',
-        short_name: 'EntraAí',
+        name: 'EntrAI: tour virtual 360°',
+        short_name: 'EntrAI',
         description: 'Fotografe os cômodos, ligue as portas e passeie pelo imóvel.',
         lang: 'pt-BR',
         display: 'standalone',
-        background_color: '#0d2b26',
-        theme_color: '#0d2b26',
+        background_color: '#111c3a',
+        theme_color: '#111c3a',
         categories: ['photo', 'lifestyle'],
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
@@ -37,7 +37,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2}'],
         globIgnores: ['404.html'],
         cleanupOutdatedCaches: true,
         clientsClaim: true,

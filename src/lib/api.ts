@@ -1,22 +1,33 @@
 import { FunctionsHttpError } from '@supabase/supabase-js';
-import type { FloorPlan, Hotspot, House, HouseSummary, InfoPoint, PreparedPhoto, Room, SpherePoint, Tour } from '../types';
+import type { FloorPlan, Hotspot, House, HouseSummary, InfoPoint, Member, PreparedPhoto, Room, ShareLink, SpherePoint, Stats, Tour } from '../types';
 import { prepareImage } from './image';
 import { supabase } from './supabase';
 
 const BUCKET = 'house-photos';
+/** O registro já existe: um envio anterior chegou, mas a resposta se perdeu. */
+const DUPLICATE = '23505';
 const SIGNED_FOR = 24 * 60 * 60;
-const HOUSE = 'id, title, description';
-const ROOM = 'id, house_id, name, floor, panorama_url, thumbnail_url, is_equirectangular, tags, sort_order, plan_x, plan_y';
+const HOUSE = 'id, title, description, purpose, price, area, bedrooms, bathrooms, parking, neighborhood, whatsapp';
+const ROOM = 'id, house_id, name, floor, panorama_url, thumbnail_url, is_equirectangular, tags, sort_order, plan_x, plan_y, before_url, before_is_equirectangular';
 const HOTSPOT = 'id, from_room_id, to_room_id, yaw, pitch, label, arrival_yaw, arrival_pitch';
 const INFO = 'id, room_id, yaw, pitch, title, body, image_url';
 
 /** O imóvel não existe, ou quem pediu não tem acesso. Não adianta tentar de novo. */
 export class NotFoundError extends Error {}
 
+/** O link tem senha e ela faltou, está errada ou foi bloqueada. */
+export class PasswordError extends Error {}
+
+/** A internet falhou no caminho: vale guardar e tentar depois. */
+export function isNetworkError(err: unknown): boolean {
+  const message = String((err as { message?: string })?.message ?? '');
+  return !navigator.onLine || /failed to fetch|networkerror|load failed|network request failed|timeout|Sem conexão com o servidor/i.test(message);
+}
+
 /** Mensagem em português para mostrar na tela. */
 export function errorMessage(err: unknown): string {
   const message = err instanceof Error ? err.message : String((err as { message?: string })?.message ?? '');
-  if (!navigator.onLine || /failed to fetch|networkerror|load failed/i.test(message)) return 'Sem conexão. Verifique a internet e tente de novo.';
+  if (isNetworkError(err)) return 'Sem conexão. Verifique a internet e tente de novo.';
   if (/row-level security|permission denied/i.test(message)) return 'Você não tem permissão para fazer isso.';
   return message || 'Algo deu errado. Tente de novo.';
 }
@@ -33,42 +44,45 @@ const byOrder = (a: Pick<Room, 'floor' | 'sort_order'>, b: Pick<Room, 'floor' | 
 
 // ---------- Imóveis ----------
 export async function listHouses(userId: string): Promise<HouseSummary[]> {
+  const memberships = await supabase.from('house_members').select('house_id').eq('user_id', userId);
+  if (memberships.error) throw memberships.error;
   const { data, error } = await supabase
     .from('houses')
-    .select(`${HOUSE}, rooms(thumbnail_url, floor, sort_order)`)
-    .eq('owner_id', userId) // o RLS também mostraria os imóveis públicos de outras pessoas
+    .select('id, title, owner_id, rooms(thumbnail_url, floor, sort_order)')
+    // O RLS também mostraria os imóveis públicos de outras pessoas.
+    .or(`owner_id.eq.${userId},id.in.(${memberships.data.map((m) => m.house_id).join(',')})`)
     .order('created_at', { ascending: false });
   if (error) throw error;
   const covers = data.map((h) => [...h.rooms].sort(byOrder)[0]?.thumbnail_url);
   const signed = await signPaths(covers.filter((c) => c !== undefined));
-  return data.map(({ rooms, ...house }, i) => ({
+  return data.map(({ rooms, owner_id, ...house }, i) => ({
     ...house,
+    shared: owner_id !== userId,
     roomCount: rooms.length,
-    coverSrc: signed.get(covers[i] ?? '') ?? null,
+    coverSrc: signed.get(covers[i] ?? '') || null,
   }));
 }
 
-export async function createHouse(title: string): Promise<string> {
-  const { data, error } = await supabase.from('houses').insert({ title: title.trim() }).select('id').single();
-  if (error) throw error;
-  return data.id;
+export async function createHouse(id: string, title: string) {
+  const { error } = await supabase.from('houses').insert({ id, title });
+  if (error && error.code !== DUPLICATE) throw error;
 }
 
-export async function updateHouse(id: string, patch: Partial<Pick<House, 'title' | 'description'>>) {
+export async function updateHouse(id: string, patch: Partial<Omit<House, 'id'>>) {
   const { error } = await supabase.from('houses').update(patch).eq('id', id);
   if (error) throw error;
 }
 
 export async function deleteHouse(id: string) {
   const [rooms, infos, plans] = await Promise.all([
-    supabase.from('rooms').select('panorama_url, thumbnail_url').eq('house_id', id),
+    supabase.from('rooms').select('panorama_url, thumbnail_url, before_url').eq('house_id', id),
     supabase.from('info_points').select('image_url').eq('house_id', id),
     supabase.from('floor_plans').select('image_url').eq('house_id', id),
   ]);
   const failed = rooms.error ?? infos.error ?? plans.error;
   if (failed) throw failed;
   await removeFiles([
-    ...(rooms.data ?? []).flatMap((r) => [r.panorama_url, r.thumbnail_url]),
+    ...(rooms.data ?? []).flatMap((r) => [r.panorama_url, r.thumbnail_url, r.before_url ?? []].flat()),
     ...[...(infos.data ?? []), ...(plans.data ?? [])].flatMap((i) => i.image_url ?? []),
   ]);
   const res = await supabase.from('houses').delete().eq('id', id);
@@ -93,18 +107,27 @@ export async function loadTour(houseId: string, userId: string): Promise<Tour> {
   if (!house.data || !rooms.data || !hotspots.data || !infos.data || !plans.data) throw new NotFoundError('Imóvel não encontrado.');
 
   const signed = await signPaths([
-    ...rooms.data.flatMap((r) => [r.panorama_url, r.thumbnail_url]),
+    ...rooms.data.flatMap((r) => [r.panorama_url, r.thumbnail_url, r.before_url ?? []].flat()),
     ...infos.data.flatMap((i) => i.image_url ?? []),
     ...plans.data.map((p) => p.image_url),
   ]);
   const { owner_id, ...houseData } = house.data;
+  const isOwner = owner_id === userId;
+  let canEdit = isOwner;
+  if (!isOwner) {
+    const member = await supabase.from('house_members').select('user_id').eq('house_id', houseId).eq('user_id', userId).maybeSingle();
+    if (member.error) throw member.error;
+    canEdit = Boolean(member.data);
+  }
   return {
     house: houseData,
-    canEdit: owner_id === userId,
+    canEdit,
+    isOwner,
     rooms: rooms.data.map((r) => ({
       ...r,
       panoramaSrc: signed.get(r.panorama_url) ?? '',
       thumbnailSrc: signed.get(r.thumbnail_url) ?? '',
+      beforeSrc: signed.get(r.before_url ?? '') || null,
     })),
     hotspots: hotspots.data.map(({ origem: _origem, ...h }) => h),
     infoPoints: infos.data.map((i) => ({ ...i, imageSrc: signed.get(i.image_url ?? '') || null })),
@@ -112,12 +135,13 @@ export async function loadTour(houseId: string, userId: string): Promise<Tour> {
   };
 }
 
-export async function loadSharedTour(token: string): Promise<Tour> {
-  const data = await callFunction<{ house: House; rooms: Room[]; hotspots: Hotspot[]; infoPoints: InfoPoint[]; floorPlans: FloorPlan[] }>('tour-publico', { token });
+export async function loadSharedTour(token: string, password: string): Promise<Tour> {
+  const data = await callFunction<{ house: House; rooms: Room[]; hotspots: Hotspot[]; infoPoints: InfoPoint[]; floorPlans: FloorPlan[]; expiresAt: string | null }>('tour-publico', { token, password });
   return {
     ...data,
     canEdit: false,
-    rooms: data.rooms.map((r) => ({ ...r, panoramaSrc: r.panorama_url, thumbnailSrc: r.thumbnail_url })),
+    isOwner: false,
+    rooms: data.rooms.map((r) => ({ ...r, panoramaSrc: r.panorama_url, thumbnailSrc: r.thumbnail_url, beforeSrc: r.before_url })),
     infoPoints: data.infoPoints.map((i) => ({ ...i, imageSrc: i.image_url })),
     floorPlans: data.floorPlans.map((p) => ({ ...p, imageSrc: p.image_url })),
   };
@@ -135,13 +159,14 @@ export interface NewRoom {
 }
 
 async function upload(path: string, blob: Blob) {
-  const { error } = await supabase.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' });
+  const { error } = await supabase.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: true });
   if (error) throw error;
 }
 
 /**
- * Envia os arquivos e só então grava no banco. Se algo falhar no meio, apaga o
- * que subiu, para não deixar foto solta no Storage.
+ * Envia os arquivos e só então grava no banco. Se o servidor recusar, apaga o
+ * que subiu, para não deixar foto solta no Storage. Numa queda de internet não
+ * apaga: o registro pode ter sido gravado sem a resposta chegar.
  */
 async function withUploads(files: [path: string, blob: Blob][], save: () => PromiseLike<{ error: unknown }>) {
   try {
@@ -149,21 +174,21 @@ async function withUploads(files: [path: string, blob: Blob][], save: () => Prom
     const { error } = await save();
     if (error) throw error;
   } catch (err) {
-    await removeFiles(files.map(([path]) => path)).catch(() => {});
+    if (!isNetworkError(err)) await removeFiles(files.map(([path]) => path)).catch(() => {});
     throw err;
   }
 }
 
-const photoPaths = (houseId: string, roomId: string) => {
-  const base = `${houseId}/${roomId}/${Date.now()}`;
+const photoPaths = (houseId: string, roomId: string, stamp = Date.now()) => {
+  const base = `${houseId}/${roomId}/${stamp}`;
   return { panorama_url: `${base}.jpg`, thumbnail_url: `${base}_thumb.jpg` };
 };
 
-export async function createRoom(room: NewRoom): Promise<string> {
-  const id = crypto.randomUUID();
-  const paths = photoPaths(room.houseId, id);
-  await withUploads([[paths.panorama_url, room.photo.panorama], [paths.thumbnail_url, room.photo.thumbnail]], () =>
-    supabase.from('rooms').insert({
+/** Repetir com o mesmo id e a mesma hora é seguro: não duplica nada. */
+export async function createRoom(id: string, room: NewRoom, stamp: number) {
+  const paths = photoPaths(room.houseId, id, stamp);
+  await withUploads([[paths.panorama_url, room.photo.panorama], [paths.thumbnail_url, room.photo.thumbnail]], async () => {
+    const { error } = await supabase.from('rooms').insert({
       id,
       house_id: room.houseId,
       name: room.name.trim(),
@@ -172,18 +197,34 @@ export async function createRoom(room: NewRoom): Promise<string> {
       is_equirectangular: room.isEquirectangular,
       sort_order: room.sortOrder,
       ...paths,
-    }),
-  );
-  return id;
+    });
+    return { error: error?.code === DUPLICATE ? null : error };
+  });
 }
 
 /** Troca só a imagem: nome, portas e informações continuam. */
-export async function replaceRoomPhoto(room: Room, photo: PreparedPhoto, isEquirectangular: boolean) {
+export async function replaceRoomPhoto(room: Room, photo: PreparedPhoto, isEquirectangular: boolean, keepAsBefore: boolean) {
+  const before = keepAsBefore ? { before_url: room.panorama_url, before_is_equirectangular: room.is_equirectangular } : {};
   const paths = photoPaths(room.house_id, room.id);
   await withUploads([[paths.panorama_url, photo.panorama], [paths.thumbnail_url, photo.thumbnail]], () =>
-    supabase.from('rooms').update({ ...paths, is_equirectangular: isEquirectangular }).eq('id', room.id),
+    supabase.from('rooms').update({ ...paths, ...before, is_equirectangular: isEquirectangular }).eq('id', room.id),
   );
-  await removeFiles([room.panorama_url, room.thumbnail_url]).catch(() => {});
+  const unused = keepAsBefore ? room.before_url : room.panorama_url;
+  await removeFiles([room.thumbnail_url, ...(unused ? [unused] : [])]).catch(() => {});
+}
+
+export async function setBeforePhoto(room: Room, photo: PreparedPhoto, isEquirectangular: boolean) {
+  const path = `${room.house_id}/${room.id}/antes_${Date.now()}.jpg`;
+  await withUploads([[path, photo.panorama]], () =>
+    supabase.from('rooms').update({ before_url: path, before_is_equirectangular: isEquirectangular }).eq('id', room.id),
+  );
+  if (room.before_url) await removeFiles([room.before_url]).catch(() => {});
+}
+
+export async function removeBeforePhoto(room: Room) {
+  const { error } = await supabase.from('rooms').update({ before_url: null }).eq('id', room.id);
+  if (error) throw error;
+  if (room.before_url) await removeFiles([room.before_url]).catch(() => {});
 }
 
 export async function updateRoom(id: string, patch: Partial<Pick<Room, 'name' | 'floor' | 'tags' | 'sort_order' | 'is_equirectangular' | 'plan_x' | 'plan_y'>>) {
@@ -196,7 +237,7 @@ export async function deleteRoom(room: Room) {
   if (infos.error) throw infos.error;
   const { error } = await supabase.from('rooms').delete().eq('id', room.id);
   if (error) throw error;
-  await removeFiles([room.panorama_url, room.thumbnail_url, ...infos.data.flatMap((i) => i.image_url ?? [])]).catch(() => {});
+  await removeFiles([room.panorama_url, room.thumbnail_url, ...(room.before_url ? [room.before_url] : []), ...infos.data.flatMap((i) => i.image_url ?? [])]).catch(() => {});
 }
 
 async function removeFiles(paths: string[]) {
@@ -275,15 +316,97 @@ export async function deleteFloorPlan(houseId: string, plan: FloorPlan) {
   await removeFiles([plan.image_url]).catch(() => {});
 }
 
-// ---------- Link público ----------
-async function shareRpc(name: 'get_share_token' | 'enable_share' | 'disable_share', houseId: string): Promise<string | null> {
-  const { data, error } = await supabase.rpc(name, { p_house: houseId });
+// ---------- Links de compartilhamento ----------
+export async function listLinks(houseId: string): Promise<ShareLink[]> {
+  const { data, error } = await supabase
+    .from('share_links').select('id, label, token, active, expires_at, has_password').eq('house_id', houseId).order('created_at');
   if (error) throw error;
-  return (data as string | null) || null;
+  return data;
 }
-export const getShareToken = (houseId: string) => shareRpc('get_share_token', houseId);
-export const enableShare = (houseId: string) => shareRpc('enable_share', houseId);
-export const disableShare = (houseId: string) => shareRpc('disable_share', houseId);
+
+export async function createLink(houseId: string, link: { label: string; expiresAt: string | null; password: string }) {
+  const { error } = await supabase.rpc('create_share_link', {
+    p_house: houseId, p_label: link.label, p_expires_at: link.expiresAt, p_password: link.password || null,
+  });
+  if (error) throw error;
+}
+
+export async function setLinkActive(id: string, active: boolean) {
+  const { error } = await supabase.from('share_links').update({ active }).eq('id', id);
+  if (error) throw error;
+}
+
+export async function deleteLink(id: string) {
+  const { error } = await supabase.from('share_links').delete().eq('id', id);
+  if (error) throw error;
+}
+
+// ---------- Visitas ----------
+/** Conta a visita sem identificar ninguém. Falhar aqui não atrapalha o tour. */
+export function registerView(token: string, room: string, isNew: boolean) {
+  void supabase.functions.invoke('tour-publico', { body: { acao: 'visita', token, room, nova: isNew } }).catch(() => {});
+}
+
+export async function loadStats(houseId: string, days: number): Promise<Stats> {
+  // O dia no banco segue o horário de Brasília.
+  const since = new Date(Date.now() - (days - 1) * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  const all = async <T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>) => {
+    const rows: T[] = [];
+    for (;;) {
+      const { data, error } = await page(rows.length, rows.length + 999);
+      if (error) throw error;
+      rows.push(...(data ?? []));
+      if (!data || data.length < 1000) return rows;
+    }
+  };
+  const [visits, views, links, rooms] = await Promise.all([
+    all((a, b) => supabase.from('visit_stats').select('link_id, visits').eq('house_id', houseId).gte('day', since).order('day').order('link_id').range(a, b)),
+    all((a, b) => supabase.from('room_stats').select('room_id, views').eq('house_id', houseId).gte('day', since).order('day').order('room_id').range(a, b)),
+    supabase.from('share_links').select('id, label').eq('house_id', houseId),
+    supabase.from('rooms').select('id, name').eq('house_id', houseId),
+  ]);
+  const failed = links.error ?? rooms.error;
+  if (failed) throw failed;
+
+  const sum = (rows: [string, number][]) => {
+    const totals = new Map<string, number>();
+    for (const [id, n] of rows) totals.set(id, (totals.get(id) ?? 0) + n);
+    return [...totals].sort((a, b) => b[1] - a[1]);
+  };
+  const labels = new Map((links.data ?? []).map((l) => [l.id, l.label]));
+  const names = new Map((rooms.data ?? []).map((r) => [r.id, r.name]));
+  const byLink = sum(visits.map((v) => [v.link_id, v.visits]));
+  return {
+    visits: byLink.reduce((n, [, v]) => n + v, 0),
+    byLink: byLink.map(([id, n]) => ({ id, label: labels.get(id) ?? 'Link apagado', visits: n })),
+    byRoom: sum(views.map((v) => [v.room_id, v.views])).map(([id, n]) => ({ id, name: names.get(id) ?? '', views: n })),
+  };
+}
+
+// ---------- Equipe ----------
+export async function listMembers(houseId: string): Promise<Member[]> {
+  const { data, error } = await supabase.from('house_members').select('user_id, email').eq('house_id', houseId).order('created_at');
+  if (error) throw error;
+  return data;
+}
+
+export async function removeMember(houseId: string, userId: string) {
+  const { error } = await supabase.from('house_members').delete().eq('house_id', houseId).eq('user_id', userId);
+  if (error) throw error;
+}
+
+export async function createInvite(houseId: string): Promise<string> {
+  const { data, error } = await supabase.rpc('create_invite', { p_house: houseId });
+  if (error) throw error;
+  return data as string;
+}
+
+/** Devolve o id do imóvel. */
+export async function acceptInvite(token: string): Promise<string> {
+  const { data, error } = await supabase.rpc('accept_invite', { p_token: token });
+  if (error) throw error;
+  return data as string;
+}
 
 // ---------- IA ----------
 export const suggestRoom = (image: string) =>
@@ -303,6 +426,7 @@ async function callFunction<T>(name: string, body: Record<string, unknown>): Pro
     const res = error.context as Response;
     const detail = await res.json().catch(() => null);
     const message = detail?.error ?? 'O servidor não respondeu como esperado.';
+    if (detail?.senha) throw new PasswordError(message);
     // Só o 404 da nossa função: sem corpo próprio, é a função que não foi publicada.
     throw res.status === 404 && detail?.error ? new NotFoundError(message) : new Error(message);
   }

@@ -1,4 +1,4 @@
-# EntraAí
+# EntrAI
 
 PWA de tour virtual 360°: fotografe os cômodos, ligue as portas e compartilhe um link para passear pelo imóvel.
 
@@ -15,6 +15,18 @@ No imóvel, toque no lápis para editar e depois na foto:
 Em **Mais opções**: trocar a foto do cômodo sem perder os pontos e enviar a planta baixa do andar. Sem planta, o tour mostra um mapa aproximado, montado pelas passagens.
 
 O botão de tocar inicia o passeio automático: gira devagar, fica 12 segundos em cada cômodo e para quando alguém toca na foto.
+
+## Vender ou alugar
+
+- **Dados do imóvel:** preço, área, quartos, vagas, bairro e WhatsApp aparecem na abertura do link.
+- **Compartilhar:** um link por cliente, com prazo e senha opcionais, desligados um a um, e QR Code para imprimir.
+- **Visitas:** quantas vezes cada link foi aberto e os cômodos mais vistos. São só contagens, sem dados de quem visitou.
+- **Foto de antes:** duas fotos do mesmo cômodo, com um botão para alternar.
+- **Equipe:** quem recebe o convite edita o imóvel junto. Só quem o criou pode apagá-lo ou convidar.
+
+## Sem internet
+
+Imóveis novos e cômodos novos ficam guardados no aparelho e sobem sozinhos quando a conexão volta (com o app aberto). Editar o que já existe, incluir portas e trocar fotos precisam de internet.
 
 ## Rodar na sua máquina
 
@@ -39,9 +51,9 @@ A câmera ao vivo só funciona em `https://` ou `localhost`. O modo offline só 
 ```
 src/
   components/   TourViewer (360°, passagens, informações), RoomCameraModal, MiniMap, FloorPlanView, janelas
-  hooks/        useCameraCapture, useAuth, useTour
+  hooks/        useCameraCapture, useAuth, useTour, useQueue
   pages/        login, imóveis, imóvel, tour público
-  lib/          supabase.ts, api.ts, foto, panorama, mapa, modo offline
+  lib/          supabase.ts, api.ts, foto, panorama, mapa, modo offline, fila de envio (queue.ts), nome e logo (brand.ts)
   types/
 ```
 
@@ -51,4 +63,8 @@ src/
 2. **Settings > Secrets and variables > Actions > Variables**: cadastre `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`.
 3. Rode **Actions > Site > Run workflow**, ou envie um commit para a `main`.
 
-As duas variáveis são públicas por natureza: quem protege os dados são as regras do banco. Nunca coloque aqui a `service_role`, uma chave `sb_secret_...` ou chaves de IA.
+Opcional: `VITE_SHARE_BASE`, o endereço da prévia de links no Cloudflare. Com ela, os links enviados mostram foto e nome do imóvel no WhatsApp.
+
+O botão do Google aparece sozinho quando o login com Google é ligado no Supabase.
+
+As variáveis são públicas por natureza: quem protege os dados são as regras do banco. Nunca coloque aqui a `service_role`, uma chave `sb_secret_...` ou chaves de IA.

@@ -1,6 +1,6 @@
-import { ArrowLeft, ArrowRight, Camera } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Camera, History } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { deleteRoom, errorMessage, updateRoom } from '../lib/api';
+import { deleteRoom, errorMessage, removeBeforePhoto, updateRoom } from '../lib/api';
 import type { TourRoom } from '../types';
 import { ConfirmButton } from './ConfirmButton';
 import { ErrorText } from './Feedback';
@@ -11,7 +11,7 @@ interface Props {
   room: TourRoom;
   /** Cômodos do mesmo andar, na ordem em que aparecem. */
   siblings: TourRoom[];
-  onReplacePhoto: () => void;
+  onReplacePhoto: (mode: 'photo' | 'before') => void;
   onChanged: () => Promise<void>;
   onClose: () => void;
 }
@@ -53,7 +53,10 @@ export function EditRoomSheet({ room, siblings, onReplacePhoto, onChanged, onClo
   return (
     <Sheet title="Editar cômodo" onClose={onClose} busy={busy}>
       <form className="space-y-4" onSubmit={save}>
-        <button type="button" className="btn-borda w-full" onClick={onReplacePhoto} disabled={busy}><Camera className="size-5" aria-hidden /> Trocar a foto</button>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className="btn-borda px-2" onClick={() => onReplacePhoto('photo')} disabled={busy}><Camera className="size-5" aria-hidden /> Trocar a foto</button>
+          <button type="button" className="btn-borda px-2" onClick={() => onReplacePhoto('before')} disabled={busy}><History className="size-5" aria-hidden /> Foto de antes</button>
+        </div>
         <RoomFields draft={draft} onChange={setDraft} />
         {siblings.length > 1 && (
           <div>
@@ -66,6 +69,7 @@ export function EditRoomSheet({ room, siblings, onReplacePhoto, onChanged, onClo
         )}
         <ErrorText>{error}</ErrorText>
         <button type="submit" className="btn-luz w-full" disabled={busy}>Salvar</button>
+        {room.before_url && <ConfirmButton label="Apagar foto de antes" question="O botão de comparar deixa de aparecer neste cômodo." onConfirm={() => void run(() => removeBeforePhoto(room))} disabled={busy} />}
         <ConfirmButton label="Apagar cômodo" question={`Apagar "${room.name}", a foto e as passagens ligadas a ele? Não dá para desfazer.`} onConfirm={() => void run(() => deleteRoom(room))} disabled={busy} />
       </form>
     </Sheet>
