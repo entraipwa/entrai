@@ -43,6 +43,7 @@ export function NewPasswordPage() {
         </div>
         <ErrorText>{error}</ErrorText>
         <button type="submit" className="btn-luz w-full" disabled={busy}>Salvar senha</button>
+        <Link to="/" className="btn w-full">Agora não</Link>
       </form>
     </main>
   );

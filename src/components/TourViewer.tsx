@@ -8,6 +8,7 @@ import { VisibleRangePlugin } from '@photo-sphere-viewer/visible-range-plugin';
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { validArea, type PanoArea } from '../lib/gpano';
 import { arrivalView, buildPanoData, maxFovFor, MIN_FOV, startFov } from '../lib/panorama';
+import { settings } from '../lib/settings';
 import { SoftEdgesAdapter } from '../lib/softEdges';
 import type { Hotspot, SpherePoint, TourInfoPoint, TourRoom } from '../types';
 
@@ -57,9 +58,6 @@ const ARROW =
 
 const INFO =
   '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 11v6M12 7v.01"/></svg>';
-
-/** Quanto tempo o passeio automático fica em cada cômodo. */
-const STAY = 12_000;
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const withoutSignature = (url: string) => url.split('?')[0];
@@ -287,7 +285,7 @@ export function TourViewer(props: Props) {
     if (!viewer || !playing || loadedId !== room.id) return;
     const autorotate = viewer.getPlugin<AutorotatePlugin>(AutorotatePlugin);
     if (!reducedMotion()) autorotate.start();
-    const timer = setTimeout(() => live.current.onAdvance(), STAY);
+    const timer = setTimeout(() => live.current.onAdvance(), settings().stay * 1000);
     const container = containerRef.current!;
     const interrupt = () => live.current.onInterrupt();
     container.addEventListener('pointerdown', interrupt);
@@ -303,7 +301,7 @@ export function TourViewer(props: Props) {
   // Deixa os cômodos vizinhos prontos (o Service Worker guarda as fotos).
   useEffect(() => {
     const connection = (navigator as { connection?: { saveData?: boolean } }).connection;
-    if (loadedId !== room.id || connection?.saveData) return;
+    if (loadedId !== room.id || connection?.saveData || settings().saveData) return;
     const abort = new AbortController();
     const neighbors = new Set(hotspots.filter((h) => h.from_room_id === room.id).map((h) => h.to_room_id));
     void (async () => {

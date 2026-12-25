@@ -7,6 +7,29 @@ const JUST_ARRIVED = 10_000;
 /** Foto, formulário ou escolha em andamento: recarregar perderia o trabalho. */
 const isBusy = () => document.querySelector('dialog[open], [data-ocupado], input:focus, textarea:focus') !== null;
 
+let registration: ServiceWorkerRegistration | null = null;
+/** A pessoa pediu a atualização: recarrega mesmo no meio de uma tela. */
+let asked = false;
+let ready = false;
+let reloadIfQuiet = () => {};
+
+export async function checkForUpdate(): Promise<'latest' | 'found' | 'failed'> {
+  if (!registration || !navigator.onLine) return 'failed';
+  try {
+    asked = true;
+    await registration.update();
+    if (ready) reloadIfQuiet();
+    else if (!registration.installing && !registration.waiting) {
+      asked = false;
+      return 'latest';
+    }
+    return 'found';
+  } catch {
+    asked = false;
+    return 'failed';
+  }
+}
+
 export function keepUpdated() {
   if (!('serviceWorker' in navigator) || !import.meta.env.PROD) return;
   const { serviceWorker } = navigator;
@@ -14,11 +37,10 @@ export function keepUpdated() {
   let controlled = serviceWorker.controller !== null;
   let arrivedAt = Date.now();
   let checkedAt = Date.now();
-  let ready = false;
 
-  const reloadIfQuiet = () => {
+  reloadIfQuiet = () => {
     if (!ready || isBusy()) return;
-    const quiet = document.visibilityState === 'hidden' || Date.now() - arrivedAt < JUST_ARRIVED || location.pathname === base;
+    const quiet = asked || document.visibilityState === 'hidden' || Date.now() - arrivedAt < JUST_ARRIVED || location.pathname === base;
     if (!quiet) return;
     ready = false;
     location.reload();
@@ -32,13 +54,14 @@ export function keepUpdated() {
     ready = true;
     reloadIfQuiet();
   });
-  setInterval(reloadIfQuiet, 3000);
+  setInterval(() => reloadIfQuiet(), 3000);
 
-  void serviceWorker.register(`${base}sw.js`, { scope: base, updateViaCache: 'none' }).then((registration) => {
+  void serviceWorker.register(`${base}sw.js`, { scope: base, updateViaCache: 'none' }).then((found) => {
+    registration = found;
     const check = () => {
       if (!navigator.onLine || Date.now() - checkedAt < CHECK_EVERY) return;
       checkedAt = Date.now();
-      registration.update().catch(() => {});
+      found.update().catch(() => {});
     };
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {

@@ -2,6 +2,7 @@ import { Camera, Check, ImageUp, Rotate3d, Smartphone, SwitchCamera, X } from 'l
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { useCameraCapture } from '../hooks/useCameraCapture';
 import { useSweep } from '../hooks/useSweep';
+import { vibrate } from '../lib/settings';
 
 interface Props {
   onPhoto: (photo: Blob) => void;
@@ -41,7 +42,7 @@ export function RoomCameraModal({ onPhoto, onClose, tip }: Props) {
     setCaptureError('');
     try {
       const photo = await capture();
-      navigator.vibrate?.(30);
+      vibrate(30);
       onPhoto(photo);
     } catch (err) {
       setCaptureError((err as Error).message);

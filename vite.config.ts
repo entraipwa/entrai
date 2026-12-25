@@ -66,5 +66,7 @@ export default defineConfig({
     }),
     paginas404(),
   ],
+  // Mostrada em Ajustes, para saber se o aparelho já tem a versão nova.
+  define: { __VERSION__: JSON.stringify(new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })) },
   build: { chunkSizeWarningLimit: 900 },
 });

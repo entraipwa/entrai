@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { canvasToJpeg } from '../lib/image';
-import { widerBy } from '../lib/lens';
+import { LENSES_KEY, widerBy } from '../lib/lens';
 import { GRAY_HEIGHT, toGray, type Gray } from '../lib/sweep';
 
 export type CameraStatus = 'starting' | 'ready' | 'error';
@@ -25,7 +25,6 @@ function explain(err: unknown): string {
 type Open = (which: MediaTrackConstraints) => Promise<MediaStream>;
 /** Lentes traseiras deste aparelho. `zoom`: a ampla é a mesma câmera com o zoom no mínimo. */
 interface Lenses { normal?: string; wide?: string; zoom?: number }
-const LENSES_KEY = 'entrai-lentes';
 
 function savedLenses(): Lenses | null {
   try {

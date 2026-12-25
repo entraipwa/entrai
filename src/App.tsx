@@ -4,10 +4,12 @@ import { FullScreenMessage, Loading } from './components/Feedback';
 import { useAuth } from './hooks/useAuth';
 import { isConfigured } from './lib/supabase';
 import { useQueueSync } from './hooks/useQueue';
+import { HelpPage } from './pages/HelpPage';
 import { HousesPage } from './pages/HousesPage';
 import { InvitePage } from './pages/InvitePage';
 import { LoginPage } from './pages/LoginPage';
 import { NewPasswordPage } from './pages/NewPasswordPage';
+import { SettingsPage } from './pages/SettingsPage';
 
 // O viewer 360° é pesado: não atrasa a primeira tela.
 const loadHousePage = () => import('./pages/HousePage');
@@ -41,6 +43,8 @@ export default function App() {
         <Route path="/imovel/:houseId" element={<Private><HousePage /></Private>} />
         <Route path="/tour/:shareToken" element={<SharedTourPage />} />
         <Route path="/convite/:token" element={<Private><InvitePage /></Private>} />
+        <Route path="/ajustes" element={<Private><SettingsPage /></Private>} />
+        <Route path="/ajuda" element={<HelpPage />} />
         <Route path="/nova-senha" element={<NewPasswordPage />} />
         <Route
           path="*"

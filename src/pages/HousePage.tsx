@@ -225,6 +225,7 @@ export default function HousePage() {
             <button type="button" className="btn-borda justify-start" onClick={() => setPanel({ kind: 'house' })}>Dados do imóvel</button>
             <button type="button" className="btn-borda justify-start" onClick={() => setPanel({ kind: 'stats' })}>Visitas</button>
             <button type="button" className="btn-borda justify-start" onClick={() => setPanel({ kind: 'team' })}>Equipe</button>
+            <button type="button" className="btn-borda justify-start" onClick={() => navigate('/ajuda')}>Ajuda</button>
           </div>
         </Sheet>
       )}

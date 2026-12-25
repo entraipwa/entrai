@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { cameraDirection, FOCAL_GUESS, FOCAL_GUESS_WIDE, GRAY_HEIGHT, lensFrom, measureShift, composeRing, pixelsPerRadian, ringLimits, ringPhoto, sliceHeightFor, STEP, toGray, turn, type Direction, type Gray, type Ring, type Step } from '../lib/sweep';
+import { vibrate } from '../lib/settings';
 import { cameraAxes, composeSphere, planShots, project, type Goal, type Shot } from '../lib/sphere';
 
 const DEG = 180 / Math.PI;
@@ -84,7 +85,7 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
     stopRef.current();
     session.current = null;
     setState('composing');
-    navigator.vibrate?.([30, 60, 30]);
+    vibrate([30, 60, 30]);
     try {
       await new Promise((r) => setTimeout(r, 50)); // mostra "Montando" antes do trabalho pesado
       const ring = await (s.ring ?? mountRing(s));
@@ -200,7 +201,7 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
     setDegrees(0);
     setHint('Gire devagar para a direita, no mesmo lugar.');
     setState('running');
-    navigator.vibrate?.(30);
+    vibrate(30);
 
     let speed = 0;
     let previousTime = performance.now();
@@ -219,7 +220,7 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
       const { top, bottom } = ringLimits(s.steps.map((step) => step.pitch), s.lens);
       s.targets = planShots(s.lens, aspect, top, bottom, s.sign, s.heading);
       setState('aiming');
-      navigator.vibrate?.([30, 60, 30]);
+      vibrate([30, 60, 30]);
     };
     const shoot = (s: Session, direction: Direction) => {
       const photo = document.createElement('canvas');
@@ -230,7 +231,7 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
       ctx.drawImage(video, 0, 0, photo.width, photo.height);
       s.shots.push({ ...direction, heading: s.heading, photo });
       s.steadySince = 0;
-      navigator.vibrate?.(40);
+      vibrate(40);
     };
     let look: Direction = now as Direction;
     const aimFrame = (s: Session, direction: Direction, time: number, elapsed: number) => {

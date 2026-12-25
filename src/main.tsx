@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router';
 import App from './App';
 import { Splash } from './components/Splash';
 import { AuthProvider } from './hooks/useAuth';
+import './lib/install';
 import { keepUpdated } from './lib/update';
 import './index.css';
 

@@ -2,6 +2,16 @@
 // diz isso (no Android é só "camera2 2, facing back"), então compara as imagens.
 import type { Gray } from './sweep';
 
+/** Lentes já reconhecidas neste aparelho. */
+export const LENSES_KEY = 'entrai-lentes';
+export function forgetLenses() {
+  try {
+    localStorage.removeItem(LENSES_KEY);
+  } catch {
+    /* nada guardado */
+  }
+}
+
 function sample({ width: w, height: h, data }: Gray, x: number, y: number): number {
   const px = Math.round(x * h + w / 2);
   const py = Math.round(y * h + h / 2);

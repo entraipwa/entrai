@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { APP_NAME, LOGO } from '../lib/brand';
+import { settings } from '../lib/settings';
 
 const SEEN = 'entraai:entrada';
 
@@ -20,7 +21,7 @@ const seen = alreadySeen();
  * por baixo enquanto isso.
  */
 export function Splash() {
-  const [phase, setPhase] = useState<'in' | 'out' | 'done'>(seen ? 'done' : 'in');
+  const [phase, setPhase] = useState<'in' | 'out' | 'done'>(seen || !settings().intro ? 'done' : 'in');
 
   useEffect(() => {
     if (phase === 'done') return;
