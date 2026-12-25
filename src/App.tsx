@@ -1,0 +1,46 @@
+import { lazy, Suspense, type ReactNode } from 'react';
+import { Link, Route, Routes } from 'react-router';
+import { FullScreenMessage, Loading } from './components/Feedback';
+import { useAuth } from './hooks/useAuth';
+import { isConfigured } from './lib/supabase';
+import { HousesPage } from './pages/HousesPage';
+import { LoginPage } from './pages/LoginPage';
+import { NewPasswordPage } from './pages/NewPasswordPage';
+
+// O viewer 360° é pesado: só baixa quando alguém abre um tour.
+const HousePage = lazy(() => import('./pages/HousePage'));
+const SharedTourPage = lazy(() => import('./pages/SharedTourPage'));
+
+function Private({ children }: { children: ReactNode }) {
+  const { userId, loading } = useAuth();
+  if (loading) return <Loading />;
+  return userId ? children : <LoginPage />;
+}
+
+export default function App() {
+  if (!isConfigured) {
+    return (
+      <FullScreenMessage title="Falta ligar o Supabase">
+        Copie <code>.env.example</code> para <code>.env.local</code>, preencha as duas variáveis e reinicie o app.
+      </FullScreenMessage>
+    );
+  }
+  return (
+    <Suspense fallback={<Loading />}>
+      <Routes>
+        <Route path="/" element={<Private><HousesPage /></Private>} />
+        <Route path="/imovel/:houseId" element={<Private><HousePage /></Private>} />
+        <Route path="/tour/:shareToken" element={<SharedTourPage />} />
+        <Route path="/nova-senha" element={<NewPasswordPage />} />
+        <Route
+          path="*"
+          element={
+            <FullScreenMessage title="Esta página não existe" action={<Link className="btn-luz" to="/">Ir para o início</Link>}>
+              Confira se o endereço está completo.
+            </FullScreenMessage>
+          }
+        />
+      </Routes>
+    </Suspense>
+  );
+}

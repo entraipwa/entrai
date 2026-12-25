@@ -1,0 +1,49 @@
+# Testa e publica o site no GitHub Pages a cada push na main.
+# Em Settings > Secrets and variables > Actions > Variables, cadastre:
+#   VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY (as duas são públicas)
+# Em Settings > Pages > Source, escolha "GitHub Actions".
+name: Site
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  testar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+      BASE_PATH: /${{ github.event.repository.name }}/
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v4
+        with: { path: dist }
+  publicar:
+    # Sem o Supabase configurado, só testa: não coloca no ar um site que não abre.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.VITE_SUPABASE_URL != ''
+    needs: testar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

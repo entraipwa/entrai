@@ -1,0 +1,67 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-noite: #0d2b26;
+  --color-noite-2: #17403a;
+  --color-luz: #ffb52e;
+  --color-luz-2: #ffc861;
+  --color-cal: #eef3f1;
+  --color-linha: #cfdbd7;
+  --color-musgo: #4c6a63;
+  --color-perigo: #b3261e;
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', Roboto, system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html { background: var(--color-cal); color: var(--color-noite); -webkit-tap-highlight-color: transparent; }
+  body { min-height: 100dvh; }
+  button, [role='button'] { cursor: pointer; touch-action: manipulation; }
+  button:disabled { cursor: default; opacity: 0.55; }
+  :focus-visible { outline: 3px solid var(--color-luz); outline-offset: 2px; }
+  dialog { color: inherit; }
+}
+
+@utility btn {
+  @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-5 font-semibold transition-colors;
+}
+
+@layer components {
+  .btn-luz { @apply btn bg-luz text-noite hover:bg-luz-2; }
+  .btn-borda { @apply btn border border-linha bg-white text-noite hover:bg-cal; }
+  .btn-perigo { @apply btn border border-perigo/40 bg-white text-perigo hover:bg-perigo/5; }
+  /* 16px no mínimo: abaixo disso o iPhone dá zoom ao tocar no campo. */
+  .campo { @apply min-h-12 w-full rounded-xl border border-linha bg-white px-4 py-2 text-base text-noite placeholder:text-musgo/70; }
+  .rotulo { @apply mb-1.5 block text-sm font-semibold; }
+  /* Controles sobre a foto: fundo próprio para ler em qualquer imagem. */
+  .flutua { @apply inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-xl bg-noite/80 px-3 font-semibold text-white backdrop-blur-sm transition-colors hover:bg-noite; }
+  .flutua[aria-pressed='true'] { @apply bg-luz text-noite; }
+}
+
+/* Folha que sobe de baixo no celular e vira janela central em telas maiores. */
+.folha { margin: auto auto 0; width: 100%; max-width: 32rem; max-height: 92dvh; }
+@media (min-width: 640px) { .folha { margin: auto; } }
+.folha::backdrop { background: rgb(5 20 17 / 0.6); }
+.folha[open] { animation: subir 0.22s ease-out; }
+@keyframes subir { from { transform: translateY(24px); opacity: 0; } }
+
+/* Passagem: uma porta entreaberta sobre a foto. */
+.passagem { display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer; }
+.passagem-porta {
+  display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%;
+  background: var(--color-luz); color: var(--color-noite); border: 3px solid #fff;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.45); transition: transform 0.15s;
+}
+.passagem:hover .passagem-porta { transform: scale(1.1); }
+.passagem-nome {
+  max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border-radius: 8px; background: rgb(13 43 38 / 0.85); color: #fff; padding: 3px 9px; font: 600 13px var(--font-sans);
+}
+.passagem-info .passagem-porta { width: 40px; height: 40px; background: var(--color-noite); color: #fff; border-width: 2px; }
+.passagem-editavel .passagem-porta { background: #fff; border-color: var(--color-luz); }
+
+.sem-barra { scrollbar-width: none; }
+.sem-barra::-webkit-scrollbar { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

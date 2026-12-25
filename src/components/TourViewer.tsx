@@ -1,0 +1,294 @@
+import '@photo-sphere-viewer/core/index.css';
+import '@photo-sphere-viewer/markers-plugin/index.css';
+import { EquirectangularAdapter, Viewer } from '@photo-sphere-viewer/core';
+import { AutorotatePlugin } from '@photo-sphere-viewer/autorotate-plugin';
+import { GyroscopePlugin } from '@photo-sphere-viewer/gyroscope-plugin';
+import { MarkersPlugin, type MarkerConfig } from '@photo-sphere-viewer/markers-plugin';
+import { VisibleRangePlugin } from '@photo-sphere-viewer/visible-range-plugin';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { arrivalView, buildPanoData, maxFovFor, MIN_FOV } from '../lib/panorama';
+import type { Hotspot, SpherePoint, TourInfoPoint, TourRoom } from '../types';
+
+export interface TourViewerHandle {
+  /** Liga ou desliga o giroscópio. Devolve se ficou ligado. */
+  toggleGyroscope: () => Promise<boolean>;
+  /** Direção para onde a pessoa está olhando. */
+  getView: () => SpherePoint | null;
+}
+
+interface Props {
+  ref?: Ref<TourViewerHandle>;
+  room: TourRoom;
+  rooms: TourRoom[];
+  hotspots: Hotspot[];
+  infoPoints: TourInfoPoint[];
+  /** Ao abrir o cômodo, olha para cá em vez da vista de chegada. */
+  focus?: SpherePoint | null;
+  editing: boolean;
+  /** Escolhendo um ponto ou uma vista: os marcadores não respondem ao toque. */
+  markersLocked: boolean;
+  /** Passeio automático ligado. */
+  playing: boolean;
+  /** Passeio automático: hora de ir para o próximo cômodo. */
+  onAdvance: () => void;
+  /** A pessoa tocou na foto durante o passeio automático. */
+  onInterrupt: () => void;
+  onNavigate: (roomId: string) => void;
+  /** Modo edição: ponto tocado na foto. */
+  onPickPoint: (point: SpherePoint) => void;
+  /** Modo edição: passagem existente tocada. */
+  onPickHotspot: (hotspot: Hotspot) => void;
+  onPickInfo: (info: TourInfoPoint) => void;
+  onHeading?: (degrees: number) => void;
+  /** Pede links novos: os das fotos vencem depois de algumas horas. */
+  onRefresh: () => Promise<void>;
+}
+
+const DOOR =
+  '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 4h3a2 2 0 0 1 2 2v14M2 20h3M13 20h9M10 12v.01M13 4.56v16.16a1 1 0 0 1-1.24.97L5 20V5.56a2 2 0 0 1 1.52-1.94l4-1A2 2 0 0 1 13 4.56Z"/></svg>';
+
+const INFO =
+  '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 11v6M12 7v.01"/></svg>';
+
+/** Quanto tempo o passeio automático fica em cada cômodo. */
+const STAY = 12_000;
+
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const withoutSignature = (url: string) => url.split('?')[0];
+
+/** Marcador sobre a foto. Usa textContent: o texto vem do usuário e nunca vira HTML. */
+function markerElement(icon: string, className: string, name: string, description: string, onKeyboard: () => void): HTMLElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `passagem ${className}`;
+  button.setAttribute('aria-label', description);
+  const circle = document.createElement('span');
+  circle.className = 'passagem-porta';
+  circle.innerHTML = icon;
+  const text = document.createElement('span');
+  text.className = 'passagem-nome';
+  text.textContent = name;
+  button.append(circle, text);
+  // Toques chegam pelo viewer; aqui só o teclado (detail 0), para não disparar duas vezes.
+  button.addEventListener('click', (e) => e.detail === 0 && onKeyboard());
+  return button;
+}
+
+export function TourViewer(props: Props) {
+  const { ref, room, rooms, hotspots, infoPoints, editing, playing, onRefresh } = props;
+  const containerRef = useRef<HTMLDivElement>(null);
+  const viewerRef = useRef<Viewer | null>(null);
+  const loadedRef = useRef<string | null>(null);
+  const leavingRef = useRef(false);
+  /** Porta usada na última troca de cômodo. */
+  const usedDoorRef = useRef<string | null>(null);
+  const [loadedId, setLoadedId] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  // Os eventos do viewer são registrados uma vez só e leem sempre o estado atual.
+  const live = useRef(props);
+  live.current = props;
+
+  function activate(markerId: string) {
+    const { hotspots, infoPoints, markersLocked, onPickInfo, editing, onPickHotspot, room } = live.current;
+    if (markersLocked) return;
+    const info = infoPoints.find((i) => i.id === markerId);
+    if (info) return onPickInfo(info);
+    const hotspot = hotspots.find((h) => h.id === markerId);
+    const viewer = viewerRef.current;
+    if (!hotspot || !viewer || leavingRef.current) return;
+    if (editing) return onPickHotspot(hotspot);
+    const leave = () => {
+      usedDoorRef.current = hotspot.id;
+      live.current.onNavigate(hotspot.to_room_id);
+    };
+    if (reducedMotion()) return leave();
+    // Aproxima da porta e só então troca de cômodo.
+    leavingRef.current = true;
+    const go = () => {
+      leavingRef.current = false;
+      if (viewerRef.current === viewer && live.current.room.id === room.id) leave();
+    };
+    viewer.animate({ yaw: hotspot.yaw, pitch: hotspot.pitch, zoom: Math.min(100, viewer.getZoomLevel() + 25), speed: 450 }).then(go);
+  }
+  const activateRef = useRef(activate);
+  activateRef.current = activate;
+
+  // Cria o viewer uma vez.
+  useEffect(() => {
+    const viewer = new Viewer({
+      container: containerRef.current!,
+      adapter: EquirectangularAdapter.withConfig({ useXmpData: false }),
+      navbar: false,
+      defaultZoomLvl: 20,
+      minFov: MIN_FOV,
+      maxFov: 90,
+      moveInertia: true,
+      canvasBackground: '#0d2b26',
+      loadingTxt: '',
+      lang: { loadError: ' ' },
+      plugins: [MarkersPlugin, GyroscopePlugin.withConfig({ touchmove: true }), VisibleRangePlugin.withConfig({ usePanoData: true }), AutorotatePlugin.withConfig({ autostartOnIdle: false, autostartDelay: null as never, autorotateSpeed: '1.5rpm' })],
+    });
+    viewerRef.current = viewer;
+    loadedRef.current = null;
+    leavingRef.current = false;
+
+    viewer.addEventListener('click', ({ data }) => {
+      const { editing, room, onPickPoint } = live.current;
+      if (!editing || data.rightclick || loadedRef.current !== room.id) return;
+      if (!live.current.markersLocked && data.target?.closest('.psv-marker')) return; // tratado em select-marker
+      onPickPoint({ yaw: data.yaw, pitch: data.pitch });
+    });
+    viewer.getPlugin<MarkersPlugin>(MarkersPlugin).addEventListener('select-marker', ({ marker }) => activateRef.current(marker.id));
+
+    let heading = NaN;
+    viewer.addEventListener('position-updated', ({ position }) => {
+      const next = Math.round((position.yaw * 180) / Math.PI / 5) * 5;
+      if (next !== heading) live.current.onHeading?.((heading = next));
+    });
+
+    return () => {
+      viewerRef.current = null;
+      viewer.destroy();
+    };
+  }, []);
+
+  // Troca de cômodo com um esmaecer curto.
+  const photoKey = withoutSignature(room.panoramaSrc);
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    let cancelled = false;
+    const { room, hotspots } = live.current;
+    const previous = loadedRef.current;
+    const view = live.current.focus ?? arrivalView(room, previous, usedDoorRef.current, hotspots);
+    usedDoorRef.current = null;
+
+    viewer.getPlugin<MarkersPlugin>(MarkersPlugin).clearMarkers();
+    setLoadedId(null);
+    setFailed(false);
+    loadedRef.current = null;
+
+    const load = async () => {
+      if (!room.panoramaSrc) throw new Error('Foto sem link');
+      let maxFov = 90;
+      const shown = await viewer.setPanorama(room.panoramaSrc, {
+        panoData: (image) => {
+          const pano = buildPanoData(image.width, image.height, room.is_equirectangular);
+          maxFov = maxFovFor(pano);
+          return pano;
+        },
+        position: view,
+        zoom: 20,
+        transition: previous && !reducedMotion() ? { effect: 'fade', rotation: false, speed: 500 } : false,
+        showLoader: true,
+      });
+      if (cancelled || shown === false) return;
+      viewer.setOption('maxFov', maxFov);
+      loadedRef.current = room.id;
+      setLoadedId(room.id);
+    };
+    load().catch((err) => {
+      if (cancelled) return;
+      console.error('Falha ao abrir a foto do cômodo:', err);
+      viewer.hideError();
+      setFailed(true);
+    });
+    return () => { cancelled = true; };
+  }, [room.id, photoKey, room.is_equirectangular, attempt]);
+
+  // Desenha as passagens do cômodo que já está na tela.
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || loadedId !== room.id) return;
+    const names = new Map(rooms.map((r) => [r.id, r.name]));
+    const markers = hotspots
+      .filter((h) => h.from_room_id === room.id && names.has(h.to_room_id))
+      .map((h): MarkerConfig => ({
+        id: h.id,
+        position: { yaw: h.yaw, pitch: h.pitch },
+        element: markerElement(
+          DOOR,
+          editing ? 'passagem-editavel' : '',
+          h.label || names.get(h.to_room_id)!,
+          `${editing ? 'Editar passagem para' : 'Ir para'} ${h.label || names.get(h.to_room_id)}`,
+          () => activateRef.current(h.id),
+        ),
+        anchor: 'center center',
+      }));
+    viewer.getPlugin<MarkersPlugin>(MarkersPlugin).setMarkers([
+      ...markers,
+      ...infoPoints
+        .filter((i) => i.room_id === room.id)
+        .map((i): MarkerConfig => ({
+          id: i.id,
+          position: { yaw: i.yaw, pitch: i.pitch },
+          element: markerElement(INFO, 'passagem-info', i.title, `${editing ? 'Editar informação' : 'Informação'}: ${i.title}`, () => activateRef.current(i.id)),
+          anchor: 'center center',
+        })),
+    ]);
+  }, [loadedId, room.id, rooms, hotspots, infoPoints, editing]);
+
+  // Passeio automático: gira devagar e avisa a hora de trocar de cômodo.
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || !playing || loadedId !== room.id) return;
+    const autorotate = viewer.getPlugin<AutorotatePlugin>(AutorotatePlugin);
+    if (!reducedMotion()) autorotate.start();
+    const timer = setTimeout(() => live.current.onAdvance(), STAY);
+    const container = containerRef.current!;
+    const interrupt = () => live.current.onInterrupt();
+    container.addEventListener('pointerdown', interrupt);
+    container.addEventListener('wheel', interrupt, { passive: true });
+    return () => {
+      clearTimeout(timer);
+      container.removeEventListener('pointerdown', interrupt);
+      container.removeEventListener('wheel', interrupt);
+      if (viewerRef.current === viewer) autorotate.stop();
+    };
+  }, [playing, loadedId, room.id]);
+
+  // Deixa os cômodos vizinhos prontos (o Service Worker guarda as fotos).
+  useEffect(() => {
+    const connection = (navigator as { connection?: { saveData?: boolean } }).connection;
+    if (loadedId !== room.id || connection?.saveData) return;
+    const abort = new AbortController();
+    const neighbors = new Set(hotspots.filter((h) => h.from_room_id === room.id).map((h) => h.to_room_id));
+    void (async () => {
+      for (const r of rooms) {
+        if (!neighbors.has(r.id) || !r.panoramaSrc) continue;
+        await fetch(r.panoramaSrc, { signal: abort.signal }).then((res) => res.blob()).catch(() => {});
+        if (abort.signal.aborted) return;
+      }
+    })();
+    return () => abort.abort();
+  }, [loadedId, room.id, rooms, hotspots]);
+
+  useImperativeHandle(ref, () => ({
+    async toggleGyroscope() {
+      const plugin = viewerRef.current?.getPlugin<GyroscopePlugin>(GyroscopePlugin);
+      if (!plugin) return false;
+      if (plugin.isEnabled()) {
+        plugin.stop();
+        return false;
+      }
+      await plugin.start(); // no iPhone, pede a permissão de movimento
+      return plugin.isEnabled();
+    },
+    getView: () => (loadedRef.current ? (viewerRef.current?.getPosition() ?? null) : null),
+  }), []);
+
+  return (
+    <div className="absolute inset-0">
+      <div ref={containerRef} className={`size-full ${editing ? 'cursor-crosshair' : ''}`} />
+      {failed && (
+        <div role="alert" className="absolute inset-0 z-10 grid place-items-center bg-noite/90 p-6 text-center text-white">
+          <div>
+            <p className="font-semibold">A foto deste cômodo não carregou.</p>
+            <button type="button" className="btn-luz mt-4" onClick={() => void onRefresh().then(() => setAttempt((n) => n + 1))}>Tentar de novo</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

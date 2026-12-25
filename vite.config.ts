@@ -1,0 +1,69 @@
+import { copyFileSync } from 'node:fs';
+import { defineConfig, type Plugin } from 'vite';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+import { VitePWA } from 'vite-plugin-pwa';
+
+// O GitHub Pages não conhece as rotas do app: servindo o mesmo index como
+// 404.html, um link /tour/... aberto direto carrega o app normalmente.
+const paginas404 = (): Plugin => ({
+  name: 'github-pages-404',
+  apply: 'build',
+  writeBundle: () => copyFileSync('dist/index.html', 'dist/404.html'),
+});
+
+export default defineConfig({
+  // Em github.io/<repositorio>/ o site fica numa subpasta. O workflow define BASE_PATH.
+  base: process.env.BASE_PATH || '/',
+  plugins: [
+    react(),
+    tailwindcss(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+      manifest: {
+        name: 'EntraAí: tour virtual 360°',
+        short_name: 'EntraAí',
+        description: 'Fotografe os cômodos, ligue as portas e passeie pelo imóvel.',
+        lang: 'pt-BR',
+        display: 'standalone',
+        background_color: '#0d2b26',
+        theme_color: '#0d2b26',
+        categories: ['photo', 'lifestyle'],
+        icons: [
+          { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globIgnores: ['404.html'],
+        cleanupOutdatedCaches: true,
+        clientsClaim: true,
+        skipWaiting: true,
+        runtimeCaching: [
+          {
+            // Fotos do bucket privado. O nome do arquivo nunca se repete, então
+            // vale guardar para sempre.
+            urlPattern: ({ url }) => url.pathname.includes('/storage/v1/object/sign/house-photos/'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'entraai-fotos',
+              cacheableResponse: { statuses: [200] },
+              expiration: { maxEntries: 150, maxAgeSeconds: 60 * 60 * 24 * 60, purgeOnQuotaError: true },
+              plugins: [
+                {
+                  // A assinatura do link muda a cada visita: guarda pela foto, sem ela.
+                  cacheKeyWillBeUsed: async ({ request }) => request.url.split('?')[0],
+                },
+              ],
+            },
+          },
+        ],
+      },
+    }),
+    paginas404(),
+  ],
+  build: { chunkSizeWarningLimit: 900 },
+});
