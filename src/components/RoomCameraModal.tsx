@@ -1,18 +1,26 @@
-import { Camera, ImageUp, Smartphone, SwitchCamera, X } from 'lucide-react';
+import { Camera, Check, ImageUp, Rotate3d, Smartphone, SwitchCamera, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { useCameraCapture } from '../hooks/useCameraCapture';
+import { useSweep } from '../hooks/useSweep';
 
 interface Props {
   onPhoto: (photo: Blob) => void;
   onClose: () => void;
 }
 
-/** Tela de captura: câmera ao vivo com grade 3x3, câmera do aparelho ou galeria. */
+type Mode = 'sweep' | 'photo';
+/** Girar para fotografar só faz sentido num celular ou tablet. */
+const startMode = (): Mode => (window.matchMedia('(pointer: coarse)').matches ? 'sweep' : 'photo');
+
+/** Tela de captura: panorâmica girando o celular, foto comum com grade 3x3, câmera do aparelho ou galeria. */
 export function RoomCameraModal({ onPhoto, onClose }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const nativeRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
   const { videoRef, status, error, facing, canSwitch, capture, switchCamera, retry } = useCameraCapture(true);
+  const [mode, setMode] = useState<Mode>(startMode);
+  const sweep = useSweep(videoRef, onPhoto);
+  const sweeping = sweep.state !== 'idle';
   const [capturing, setCapturing] = useState(false);
   const [captureError, setCaptureError] = useState('');
   const [frame, setFrame] = useState({ width: 3, height: 4 });
@@ -63,7 +71,7 @@ export function RoomCameraModal({ onPhoto, onClose }: Props) {
             onResize={(e) => setFrame({ width: e.currentTarget.videoWidth || 3, height: e.currentTarget.videoHeight || 4 })}
             className={`size-full object-contain ${facing === 'user' ? '-scale-x-100' : ''} ${status === 'ready' ? '' : 'invisible'}`}
           />
-          {status === 'ready' && (
+          {status === 'ready' && mode === 'photo' && (
             // Mesmo encaixe do vídeo (object-contain): a grade fica sobre a foto, não sobre a tela.
             <svg aria-hidden viewBox={`0 0 ${frame.width} ${frame.height}`} className="pointer-events-none absolute inset-0 size-full" stroke="white" strokeOpacity={0.5}>
               {[1 / 3, 2 / 3].map((t) => (
@@ -86,15 +94,59 @@ export function RoomCameraModal({ onPhoto, onClose }: Props) {
               )}
             </div>
           )}
+          {mode === 'sweep' && status === 'ready' && (
+            <>
+              {sweep.state === 'running' && (
+                <svg aria-hidden viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 size-full" stroke="white" strokeOpacity={0.7} strokeDasharray="6 6">
+                  <line x1={0} x2={100} y1={50} y2={50} vectorEffect="non-scaling-stroke" />
+                </svg>
+              )}
+              <div className={`absolute inset-x-3 bottom-3 rounded-2xl bg-noite/85 p-3 ${sweeping ? '' : 'hidden'}`}>
+                <p role="status" className="text-center font-semibold">{sweep.state === 'composing' ? 'Montando a panorâmica…' : sweep.hint}</p>
+                <canvas ref={sweep.previewRef} width={720} height={96} className="mt-2 h-12 w-full rounded-lg bg-white/10" aria-hidden />
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/20">
+                  <div className="h-full rounded-full bg-luz" style={{ width: `${(sweep.degrees / 360) * 100}%` }} />
+                </div>
+                <p className="mt-1 text-center text-sm text-white/80 tabular-nums">{sweep.degrees}° de 360°</p>
+              </div>
+            </>
+          )}
           <button type="button" className="flutua absolute top-[max(0.75rem,env(safe-area-inset-top))] left-3" onClick={onClose} aria-label="Fechar câmera">
             <X className="size-5" aria-hidden />
           </button>
-          {captureError && <p role="alert" className="absolute inset-x-4 bottom-4 rounded-xl bg-perigo p-3 text-center text-sm">{captureError}</p>}
+          {!sweeping && (captureError || sweep.error) && <p role="alert" className="absolute inset-x-4 bottom-4 rounded-xl bg-perigo p-3 text-center text-sm">{captureError || sweep.error}</p>}
         </div>
 
         <div className="shrink-0 bg-noite px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div role="group" aria-label="Tipo de foto" className="mx-auto mb-4 grid max-w-sm grid-cols-2 gap-1 rounded-xl bg-white/12 p-1">
+            {([['sweep', 'Panorâmica'], ['photo', 'Foto comum']] as const).map(([key, label]) => (
+              <button
+                key={key} type="button" aria-pressed={mode === key} disabled={sweeping}
+                className="min-h-11 rounded-lg text-sm font-semibold aria-pressed:bg-white aria-pressed:text-noite"
+                onClick={() => {
+                  setMode(key);
+                  setCaptureError('');
+                  if (key === 'sweep' && facing === 'user') switchCamera();
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <div className="mx-auto grid max-w-sm grid-cols-3 items-center">
-            <span />
+            {sweep.state === 'running' ? <button type="button" className="min-h-11 text-sm font-semibold underline underline-offset-4" onClick={sweep.cancel}>Recomeçar</button> : <span />}
+            {mode === 'sweep' && (
+              <button
+                type="button"
+                onClick={sweep.state === 'running' ? sweep.finish : sweep.start}
+                disabled={status !== 'ready' || sweep.state === 'composing' || (sweep.state === 'running' && !sweep.canFinish)}
+                aria-label={sweep.state === 'running' ? 'Concluir panorâmica' : 'Começar panorâmica'}
+                className="mx-auto grid size-18 place-items-center rounded-full border-4 border-white bg-luz text-noite disabled:opacity-50"
+              >
+                {sweep.state === 'running' ? <Check className="size-8" aria-hidden /> : <Rotate3d className="size-8" aria-hidden />}
+              </button>
+            )}
+            {mode === 'photo' &&
             <button
               type="button"
               onClick={shoot}
@@ -103,14 +155,14 @@ export function RoomCameraModal({ onPhoto, onClose }: Props) {
               className="mx-auto grid size-18 place-items-center rounded-full border-4 border-white bg-luz text-noite"
             >
               <Camera className="size-7" aria-hidden />
-            </button>
-            {canSwitch && (
+            </button>}
+            {canSwitch && mode === 'photo' && (
               <button type="button" className="mx-auto grid size-12 place-items-center rounded-full bg-white/15" onClick={switchCamera} aria-label="Trocar câmera">
                 <SwitchCamera className="size-6" aria-hidden />
               </button>
             )}
           </div>
-          <div className="mx-auto mt-4 grid max-w-sm grid-cols-2 gap-2">
+          <div className={`mx-auto mt-4 grid max-w-sm grid-cols-2 gap-2 ${sweeping ? 'invisible' : ''}`}>
             <button type="button" className="btn bg-white/12 px-2 text-sm" onClick={() => nativeRef.current?.click()}>
               <Smartphone className="size-5" aria-hidden /> Câmera do celular
             </button>
@@ -119,7 +171,11 @@ export function RoomCameraModal({ onPhoto, onClose }: Props) {
             </button>
           </div>
           <p className="mx-auto mt-3 max-w-sm text-center text-sm text-white/75">
-            Para ver o cômodo inteiro, faça a foto no modo Panorama ou num app 360° e escolha em Galeria.
+            {mode === 'photo'
+              ? 'Mostra só a parte do cômodo à sua frente.'
+              : sweep.state === 'running'
+                ? 'Ao completar a volta, a foto fica pronta sozinha. Dá para parar antes, a partir de 60°.'
+                : 'Fique no meio do cômodo com o celular em pé, toque no botão e gire o corpo devagar.'}
           </p>
           <input ref={nativeRef} type="file" accept="image/*" capture="environment" hidden onChange={pick} />
           <input ref={galleryRef} type="file" accept="image/*" hidden onChange={pick} />

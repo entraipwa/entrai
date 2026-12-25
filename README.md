@@ -16,6 +16,10 @@ Em **Mais opções**: trocar a foto do cômodo sem perder os pontos e enviar a p
 
 O botão de tocar inicia o passeio automático: gira devagar, fica 12 segundos em cada cômodo e para quando alguém toca na foto.
 
+## Fotografar
+
+Na câmera do app, **Panorâmica** monta a foto enquanto você gira o corpo com o celular em pé: até 360° de volta e 55° de altura, usando o sensor de movimento e a comparação entre quadros (`lib/sweep.ts`). **Foto comum** e **Galeria** continuam disponíveis; fotos de câmeras 360° entram pela Galeria.
+
 ## Vender ou alugar
 
 - **Dados do imóvel:** preço, área, quartos, vagas, bairro e WhatsApp aparecem na abertura do link.

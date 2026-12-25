@@ -2,7 +2,7 @@ import type { PanoData } from '@photo-sphere-viewer/core';
 import type { Hotspot, Room, SpherePoint } from '../types';
 
 /** Altura, em graus, que uma foto comum de celular cobre. */
-const PHOTO_VERTICAL_FOV = 55;
+export const PHOTO_VERTICAL_FOV = 55;
 
 /**
  * Diz ao viewer que pedaço da esfera a foto ocupa.
