@@ -28,14 +28,20 @@ export function buildPanoData(width: number, height: number, isEquirectangular: 
 
 export const MIN_FOV = 25;
 
+/** Quanto a altura da foto cresce com a continuação desfocada (softEdges.ts). */
+export const FILL = 1.6;
+
 /**
- * Abertura máxima da visão. Foto comum não tem teto nem chão, então fica um
- * pouco menor que a altura da foto: não sobra vazio, e a folga evita que o
- * limite de borda trave o giro automático por arredondamento.
+ * Abertura máxima da visão, em graus na vertical. `aspect` é largura / altura da
+ * tela. Foto estreita não abre mais que a própria largura, para não sobrar vazio
+ * dos lados. A folga de 10% evita que o limite de borda trave o giro automático.
  */
-export function maxFovFor(pano: PanoData): number {
-  const vertical = (pano.croppedHeight! / pano.fullHeight!) * 180;
-  return Math.max(MIN_FOV + 1, Math.min(90, vertical * 0.9));
+export function maxFovFor(pano: PanoData, aspect: number): number {
+  const photo = (pano.croppedHeight! / pano.fullHeight!) * 180;
+  const wide = Math.min(180, photo * FILL) * 0.9;
+  const across = (pano.croppedWidth! / pano.fullWidth!) * 360;
+  const fits = across >= 170 ? 180 : (2 * Math.atan(Math.tan((across * Math.PI) / 360) / aspect) * 180) / Math.PI;
+  return Math.max(MIN_FOV + 1, Math.min(90, Math.max(photo * 0.9, Math.min(wide, fits * 0.95))));
 }
 
 /**

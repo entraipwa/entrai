@@ -3,7 +3,7 @@ import { floorName } from './floors';
 import { fitSize, looksEquirectangular } from './image';
 import { layoutFloor } from './minimap';
 import type { Hotspot } from '../types';
-import { arrivalView, buildPanoData, maxFovFor, MIN_FOV } from './panorama';
+import { arrivalView, buildPanoData, FILL, maxFovFor, MIN_FOV } from './panorama';
 
 describe('foto', () => {
   it('reduz sem passar dos limites nem ampliar', () => {
@@ -29,13 +29,20 @@ describe('panorama', () => {
       expect(p.croppedX).toBeGreaterThanOrEqual(0);
       expect(p.croppedY).toBeGreaterThanOrEqual(0);
       const vertical = (h / p.fullHeight!) * 180;
-      const fov = maxFovFor(p);
-      expect(fov).toBeGreaterThan(MIN_FOV);
-      expect(fov).toBeLessThan(vertical); // com folga: igual trava o giro automático
+      for (const aspect of [0.5, 1, 1.9]) {
+        const fov = maxFovFor(p, aspect);
+        expect(fov).toBeGreaterThan(MIN_FOV);
+        expect(fov).toBeLessThan(vertical * FILL); // com folga: igual trava o giro automático
+      }
       expect(p.croppedX + w).toBeLessThanOrEqual(p.fullWidth);
       expect(p.croppedY + h).toBeLessThanOrEqual(p.fullHeight!);
     },
   );
+  it('panorâmica abre bem mais que a altura da foto; foto estreita não mostra vazio dos lados', () => {
+    expect(maxFovFor(buildPanoData(5760, 880, false), 0.5)).toBeCloseTo(79.2, 0);
+    // Foto em pé de 41° de largura numa tela larga: fica na altura da própria foto.
+    expect(maxFovFor(buildPanoData(3000, 4000, false), 1.9)).toBeCloseTo(49.5, 0);
+  });
   const door = (id: string, from: string, to: string, yaw: number, arrival: number | null = null): Hotspot =>
     ({ id, from_room_id: from, to_room_id: to, yaw, pitch: 0, label: '', arrival_yaw: arrival, arrival_pitch: arrival });
   const b = { id: 'b', is_equirectangular: true };

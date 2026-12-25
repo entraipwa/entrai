@@ -1,12 +1,13 @@
 import '@photo-sphere-viewer/core/index.css';
 import '@photo-sphere-viewer/markers-plugin/index.css';
-import { EquirectangularAdapter, Viewer } from '@photo-sphere-viewer/core';
+import { Viewer, type PanoData } from '@photo-sphere-viewer/core';
 import { AutorotatePlugin } from '@photo-sphere-viewer/autorotate-plugin';
 import { GyroscopePlugin } from '@photo-sphere-viewer/gyroscope-plugin';
 import { MarkersPlugin, type MarkerConfig } from '@photo-sphere-viewer/markers-plugin';
 import { VisibleRangePlugin } from '@photo-sphere-viewer/visible-range-plugin';
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { arrivalView, buildPanoData, maxFovFor, MIN_FOV } from '../lib/panorama';
+import { SoftEdgesAdapter } from '../lib/softEdges';
 import type { Hotspot, SpherePoint, TourInfoPoint, TourRoom } from '../types';
 
 export interface TourViewerHandle {
@@ -76,6 +77,15 @@ function markerElement(icon: string, className: string, name: string, descriptio
   return button;
 }
 
+/** Ajusta a abertura máxima à foto e ao formato da tela. */
+function limitFov(viewer: Viewer, pano: PanoData | null) {
+  const { width, height } = viewer.getSize();
+  if (!pano || !height) return;
+  // Com o zoom já no mínimo, o viewer não aplicaria o novo limite.
+  if (viewer.getZoomLevel() < 1) viewer.zoom(1);
+  viewer.setOption('maxFov', maxFovFor(pano, width / height));
+}
+
 export function TourViewer(props: Props) {
   const { ref, room, rooms, hotspots, infoPoints, bare, editing, playing, onRefresh } = props;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -84,6 +94,8 @@ export function TourViewer(props: Props) {
   const leavingRef = useRef(false);
   /** Cômodo que está ou estava na tela, para manter a direção ao trocar só a foto. */
   const shownRef = useRef<string | null>(null);
+  /** Área da foto na tela: ao girar o aparelho, a abertura máxima muda. */
+  const panoRef = useRef<PanoData | null>(null);
   /** Porta usada na última troca de cômodo. */
   const usedDoorRef = useRef<string | null>(null);
   const [loadedId, setLoadedId] = useState<string | null>(null);
@@ -122,7 +134,7 @@ export function TourViewer(props: Props) {
   useEffect(() => {
     const viewer = new Viewer({
       container: containerRef.current!,
-      adapter: EquirectangularAdapter.withConfig({ useXmpData: false }),
+      adapter: [SoftEdgesAdapter, { useXmpData: false }], // withConfig devolveria a classe original
       navbar: false,
       defaultZoomLvl: 20,
       minFov: MIN_FOV,
@@ -131,7 +143,7 @@ export function TourViewer(props: Props) {
       canvasBackground: '#111c3a',
       loadingTxt: '',
       lang: { loadError: ' ' },
-      plugins: [MarkersPlugin, GyroscopePlugin.withConfig({ touchmove: true }), VisibleRangePlugin.withConfig({ usePanoData: true }), AutorotatePlugin.withConfig({ autostartOnIdle: false, autostartDelay: null as never, autorotateSpeed: '1.5rpm' })],
+      plugins: [MarkersPlugin, GyroscopePlugin.withConfig({ touchmove: true }), VisibleRangePlugin, AutorotatePlugin.withConfig({ autostartOnIdle: false, autostartDelay: null as never, autorotateSpeed: '1.5rpm' })],
     });
     viewerRef.current = viewer;
     loadedRef.current = null;
@@ -145,6 +157,8 @@ export function TourViewer(props: Props) {
       onPickPoint({ yaw: data.yaw, pitch: data.pitch });
     });
     viewer.getPlugin<MarkersPlugin>(MarkersPlugin).addEventListener('select-marker', ({ marker }) => activateRef.current(marker.id));
+
+    viewer.addEventListener('size-updated', () => limitFov(viewer, panoRef.current));
 
     let heading = NaN;
     viewer.addEventListener('position-updated', ({ position }) => {
@@ -168,7 +182,7 @@ export function TourViewer(props: Props) {
     const previous = loadedRef.current;
     const samePlace = shownRef.current === room.id;
     const view = samePlace ? viewer.getPosition() : (live.current.focus ?? arrivalView(room, previous, usedDoorRef.current, hotspots));
-    const zoom = samePlace ? viewer.getZoomLevel() : 20;
+    const zoom = samePlace ? viewer.getZoomLevel() : room.is_equirectangular ? 20 : 0;
     usedDoorRef.current = null;
 
     viewer.getPlugin<MarkersPlugin>(MarkersPlugin).clearMarkers();
@@ -178,12 +192,15 @@ export function TourViewer(props: Props) {
 
     const load = async () => {
       if (!room.panoramaSrc) throw new Error('Foto sem link');
-      let maxFov = 90;
+      let shownPano: PanoData | null = null;
+      const range = viewer.getPlugin<VisibleRangePlugin>(VisibleRangePlugin);
       const shown = await viewer.setPanorama(room.panoramaSrc, {
         panoData: (image) => {
-          const pano = buildPanoData(image.width, image.height, room.is_equirectangular);
-          maxFov = maxFovFor(pano);
-          return pano;
+          shownPano = buildPanoData(image.width, image.height, room.is_equirectangular);
+          // Sem usePanoData: na troca com esmaecer, o plugin leria os limites da foto anterior.
+          range.setHorizontalRange(null as never);
+          range.setVerticalRange(null as never);
+          return shownPano;
         },
         position: view,
         zoom,
@@ -191,7 +208,9 @@ export function TourViewer(props: Props) {
         showLoader: true,
       });
       if (cancelled || shown === false) return;
-      viewer.setOption('maxFov', maxFov);
+      panoRef.current = shownPano ?? panoRef.current;
+      limitFov(viewer, panoRef.current);
+      range.setRangesFromPanoData();
       loadedRef.current = room.id;
       shownRef.current = room.id;
       setLoadedId(room.id);
