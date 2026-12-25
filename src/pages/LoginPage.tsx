@@ -83,15 +83,18 @@ export function LoginPage() {
   }
 
   return (
-    <main className="grid min-h-dvh bg-noite lg:grid-cols-2">
-      <section className="flex flex-col justify-end gap-4 p-6 pt-14 text-white lg:justify-center lg:p-16">
-        <img src={LOGO} alt="" className="size-24" />
-        <h1 className="text-4xl font-extrabold tracking-tight lg:text-6xl">{APP_NAME}</h1>
-        <p className="max-w-md text-lg text-white/85">Fotografe os cômodos, ligue as portas e deixe qualquer pessoa passear pelo imóvel.</p>
+    // Cabe na tela sem rolar. Só com o teclado aberto ou o celular deitado ela rola, sem barra.
+    <main className="sem-barra flex h-dvh flex-col overflow-y-auto bg-noite lg:grid lg:grid-cols-2">
+      <section className="flex flex-1 items-center gap-4 px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 text-white alta:flex-col alta:items-start alta:justify-center lg:flex-col lg:items-start lg:justify-center lg:p-16">
+        <img src={LOGO} alt="" className="size-16 baixa:size-12 alta:size-24 lg:size-24" />
+        <div>
+          <h1 className="text-3xl leading-tight font-extrabold tracking-tight baixa:text-2xl alta:text-4xl lg:text-6xl">{APP_NAME}</h1>
+          <p className="max-w-md text-sm text-white/85 baixa:hidden alta:mt-2 alta:text-base lg:mt-4 lg:block lg:text-lg">Tours em 360° do seu imóvel, para qualquer pessoa visitar pelo celular.</p>
+        </div>
       </section>
-      <section className="flex items-start rounded-t-3xl bg-cal p-6 lg:items-center lg:rounded-none lg:p-16">
-        <form className="w-full max-w-md space-y-4" onSubmit={submit}>
-          <h2 className="text-2xl font-bold">{TEXT[mode].title}</h2>
+      <section className="flex items-start shrink-0 justify-center rounded-t-3xl bg-cal px-6 pt-5 pb-[max(0.5rem,env(safe-area-inset-bottom))] baixa:pt-3 lg:items-center lg:justify-start lg:rounded-none lg:p-16">
+        <form className="w-full max-w-md space-y-3 baixa:space-y-2 lg:space-y-4" onSubmit={submit}>
+          <h2 className="text-xl font-bold baixa:text-lg lg:text-2xl">{TEXT[mode].title}</h2>
           {google && mode !== 'recuperar' && (
             <>
               <button type="button" className="btn-borda w-full" onClick={enterWithGoogle} disabled={busy}>
@@ -103,7 +106,7 @@ export function LoginPage() {
                 </svg>
                 Continuar com o Google
               </button>
-              <p className="text-center text-sm text-musgo">ou use seu e-mail</p>
+              <p className="text-center text-sm leading-none text-musgo">ou use seu e-mail</p>
             </>
           )}
           <div>

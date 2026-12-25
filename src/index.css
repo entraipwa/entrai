@@ -23,6 +23,10 @@
   dialog { color: inherit; }
 }
 
+/* Altura da tela: o login se ajusta para caber sem rolar. */
+@custom-variant alta (@media (min-height: 760px));
+@custom-variant baixa (@media (max-height: 599px));
+
 @utility btn {
   @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-5 font-semibold transition-colors;
 }
