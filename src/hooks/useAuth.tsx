@@ -10,8 +10,22 @@ interface AuthState {
 
 const AuthContext = createContext<AuthState>({ userId: null, loading: true });
 
+/**
+ * Quem já entrou neste aparelho abre o app sem esperar a sessão ser conferida.
+ * Só adianta a tela: cada consulta ainda usa a sessão de verdade.
+ */
+function remembered(): AuthState {
+  try {
+    const hasSession = Object.keys(localStorage).some((key) => /^sb-.+-auth-token$/.test(key));
+    const userId = hasSession ? recall<string>('usuario') : null;
+    return { userId, loading: !userId };
+  } catch {
+    return { userId: null, loading: true };
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<AuthState>({ userId: null, loading: true });
+  const [state, setState] = useState<AuthState>(remembered);
 
   useEffect(() => {
     const apply = (session: Session | null) => {

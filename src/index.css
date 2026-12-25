@@ -47,8 +47,6 @@
 .folha { margin: auto auto 0; width: 100%; max-width: 32rem; max-height: 92dvh; }
 @media (min-width: 640px) { .folha { margin: auto; } }
 .folha::backdrop { background: rgb(7 12 28 / 0.65); }
-.folha[open] { animation: subir 0.22s ease-out; }
-@keyframes subir { from { transform: translateY(24px); opacity: 0; } }
 
 /* Passagem: uma porta entreaberta sobre a foto. */
 .passagem { display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer; }
@@ -85,15 +83,14 @@
 .entrada-nome { font-size: 46px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; color: #fff; }
 .entrada-nome span { display: inline-block; animation: entrada-letra 0.45s ease-out both; }
 .entrada-ai { color: var(--color-luz); }
-.entrada-sai { animation: entrada-some 0.65s ease-in both; pointer-events: none; }
+.entrada-sai { pointer-events: none; }
 .entrada-sai .entrada-nome { opacity: 0; transition: opacity 0.2s; }
 .entrada-sai .entrada-logo { transform-origin: 42% 57%; animation: entrada-atravessa 0.65s cubic-bezier(0.6, 0, 0.9, 0.5) both; }
-@keyframes entrada-surge { from { opacity: 0; transform: scale(0.6); } }
+@keyframes entrada-surge { from { transform: scale(0.6); } }
 @keyframes entrada-volta { 0% { stroke-dasharray: 0 100; stroke-dashoffset: 0; } 55% { stroke-dasharray: 55 45; } 100% { stroke-dasharray: 0 100; stroke-dashoffset: -100; } }
 @keyframes entrada-porta { from { opacity: 0; transform: scale(0.3); } }
 @keyframes entrada-letra { from { opacity: 0; transform: translateY(16px); } }
 @keyframes entrada-atravessa { to { transform: scale(14); } }
-@keyframes entrada-some { 45% { opacity: 1; } to { opacity: 0; } }
 
 .sem-barra { scrollbar-width: none; }
 .sem-barra::-webkit-scrollbar { display: none; }

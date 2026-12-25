@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { alignShot, cameraAxes, project, SHOT_PITCH } from './sphere';
+import { alignShot, cameraAxes, planShots, project } from './sphere';
 
 const RAD = Math.PI / 180;
+const SHOT_PITCH = 58 * RAD;
 
 describe('teto e chão', () => {
   it('projeta o que está no centro, à direita e acima', () => {
@@ -12,6 +13,27 @@ describe('teto e chão', () => {
     expect(project(camera, 1.1, SHOT_PITCH, 0.4)!.x).toBeGreaterThan(0);
     expect(project(camera, 1, SHOT_PITCH + 0.1, 0.4)!.y).toBeCloseTo(0.4 * Math.tan(0.1));
     expect(project(camera, 1 + Math.PI, -SHOT_PITCH, 0.4)).toBeNull();
+  });
+
+  // Lente ampla, ampla recortada pelo vídeo e 1x com o celular inclinado para baixo (o caso do S23).
+  it.each([[0.38, 45, -48], [0.45, 42, -48], [0.55, 36, -40], [0.8, 22, -42]])('não deixa buraco com a lente %f', (focal, top, bottom) => {
+    const aspect = 9 / 16;
+    const goals = planShots(focal, aspect, top * RAD, bottom * RAD, 1, 0);
+    // Mira com até 3° de erro.
+    const cameras = goals.map((g, i) => cameraAxes({ heading: g.heading + (3 * RAD * Math.sin(i * 2)) / Math.cos(g.pitch) / 2, pitch: g.pitch + 2 * RAD * Math.cos(i * 3), roll: 0 }));
+    let holes = 0;
+    for (let p = -72; p <= 90; p += 2) {
+      if (p > bottom + 5 && p < top - 5) continue;
+      for (let h = 0; h < 360; h += 3) {
+        const seen = cameras.some((c) => {
+          const q = project(c, h * RAD, p * RAD, focal);
+          return q && Math.abs(q.x) < aspect / 2 && Math.abs(q.y) < 0.5;
+        });
+        if (!seen) holes++;
+      }
+    }
+    expect(holes).toBe(0);
+    expect(goals.length).toBeLessThanOrEqual(focal < 0.5 ? 12 : focal < 0.6 ? 18 : 30);
   });
 
   it('corrige o erro do sensor comparando com a volta', () => {

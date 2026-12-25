@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { cameraDirection, FOCAL_GUESS, FOCAL_GUESS_WIDE, GRAY_HEIGHT, measureShift, composeRing, pixelsPerRadian, ringPhoto, sliceHeightFor, STEP, toGray, turn, type Direction, type Gray, type Ring, type Step } from '../lib/sweep';
-import { cameraAxes, composeSphere, project, SHOT_PITCH, shotsPerSide, type Shot } from '../lib/sphere';
+import { cameraDirection, FOCAL_GUESS, FOCAL_GUESS_WIDE, GRAY_HEIGHT, lensFrom, measureShift, composeRing, pixelsPerRadian, ringLimits, ringPhoto, sliceHeightFor, STEP, toGray, turn, type Direction, type Gray, type Ring, type Step } from '../lib/sweep';
+import { cameraAxes, composeSphere, planShots, project, type Goal, type Shot } from '../lib/sphere';
 
 const DEG = 180 / Math.PI;
 const MIN_DEGREES = 60;
@@ -19,7 +19,7 @@ interface Session {
   /** 360° completo: a volta sendo montada enquanto a pessoa fotografa teto e chão. */
   ring?: Promise<Ring>;
   lens: number;
-  targets: { heading: number; pitch: number }[];
+  targets: Goal[];
   shots: Shot[];
   /** Desde quando o celular está parado sobre a bolinha. */
   steadySince: number;
@@ -33,15 +33,16 @@ export interface Target {
   near: boolean;
   index: number;
   total: number;
+  up: boolean;
 }
 type SensorEvent = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<string> };
 
 function mountRing(s: Session): Promise<Ring> {
-  let closing: { dx: number } | null = null;
+  let closing: { dx: number; dy: number } | null = null;
   const extra = Math.abs(s.steps.at(-1)!.heading) - 2 * Math.PI;
   if (extra > -0.1) {
     const perRadian = pixelsPerRadian(s.steps, s.focalGuess);
-    closing = measureShift(s.firstGray, s.lastGray, perRadian, { dx: s.sign * extra * perRadian, dy: 0 }, { x: Math.ceil(perRadian * 0.13), y: 10 });
+    closing = measureShift(s.firstGray, s.lastGray, perRadian, { dx: s.sign * extra * perRadian, dy: -(s.steps.at(-1)!.pitch - s.steps[0].pitch) * perRadian }, { x: Math.ceil(perRadian * 0.13), y: 10 });
   }
   return composeRing(s.slices, s.steps, closing, s.focalGuess);
 }
@@ -189,7 +190,7 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
         return;
       }
       const guess = { dx: change * perRadian, dy: -(direction.pitch - last.pitch) * perRadian };
-      const shift = Math.abs(change) > 12 / DEG ? null : measureShift(s.lastGray, gray, perRadian, guess, { x: 5 + Math.ceil(Math.abs(guess.dx) * 0.5), y: 4 });
+      const shift = Math.abs(change) > 12 / DEG ? null : measureShift(s.lastGray, gray, perRadian, guess, { x: 5 + Math.ceil(Math.abs(guess.dx) * 1.1), y: 4 });
       s.steps.push({ heading, pitch: direction.pitch, shift });
       s.slices.push(slice);
       s.lastGray = gray;
@@ -214,18 +215,19 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
       s.ring = mountRing(s);
       // Libera a memória das fatias. Um erro só aparece quando a foto for montada.
       s.ring.then(() => (s.slices = []), () => {});
-      s.lens = pixelsPerRadian(s.steps, s.focalGuess) / GRAY_HEIGHT;
-      const n = shotsPerSide(s.lens);
-      const around = Array.from({ length: n }, (_, i) => (s.sign * i * 2 * Math.PI) / n);
-      s.targets = [...around.map((heading) => ({ heading, pitch: SHOT_PITCH })), ...around.reverse().map((heading) => ({ heading, pitch: -SHOT_PITCH }))];
+      s.lens = lensFrom(s.steps, s.focalGuess);
+      const { top, bottom } = ringLimits(s.steps.map((step) => step.pitch), s.lens);
+      s.targets = planShots(s.lens, aspect, top, bottom, s.sign, s.heading);
       setState('aiming');
       navigator.vibrate?.([30, 60, 30]);
     };
     const shoot = (s: Session, direction: Direction) => {
       const photo = document.createElement('canvas');
-      photo.height = Math.min(video.videoHeight, 2000);
+      photo.height = sliceHeightFor(video.videoHeight, s.lens);
       photo.width = Math.round(photo.height * aspect);
-      photo.getContext('2d')!.drawImage(video, 0, 0, photo.width, photo.height);
+      const ctx = photo.getContext('2d')!;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(video, 0, 0, photo.width, photo.height);
       s.shots.push({ ...direction, heading: s.heading, photo });
       s.steadySince = 0;
       navigator.vibrate?.(40);
@@ -239,13 +241,13 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
       const moved = Math.hypot(turn(look.heading, direction.heading) * Math.cos(direction.pitch), direction.pitch - look.pitch) * DEG;
       speed = speed * 0.8 + (moved / elapsed) * 0.2;
       const near = off < 5;
-      if (!near || speed > 12) s.steadySince = 0;
+      if (!near || speed > 8) s.steadySince = 0;
       else if (!s.steadySince) s.steadySince = time;
       else if (time - s.steadySince > 350) shoot(s, direction);
       if (s.shots.length === s.targets.length) return void finish();
 
       const place = project(cameraAxes({ ...direction, heading: s.heading }), goal.heading, goal.pitch, s.lens);
-      setTarget({ x: place?.x ?? 0, y: place ? -place.y : 0, visible: place !== null, near, index: s.shots.length, total: s.targets.length });
+      setTarget({ x: place?.x ?? 0, y: place ? -place.y : 0, visible: place !== null, near, index: s.shots.length, total: s.targets.length, up: goal.pitch > 0 });
       if (near) say('Segure firme…', time);
       else if (Math.abs(above) > 12) say(above > 0 ? 'Incline o celular para cima, até a bolinha.' : 'Incline o celular para baixo, até a bolinha.', time);
       else if (Math.abs(right) > 6) say(`Gire para a ${right > 0 ? 'direita' : 'esquerda'}, até a bolinha.`, time);
@@ -277,8 +279,8 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
       }
       const side = s.sign < 0 ? 'esquerda' : 'direita';
       if (speed > TOO_FAST) say('Mais devagar, para a foto não borrar.', time);
-      else if (now.pitch * DEG > 10) say('Incline o celular um pouco para baixo.', time);
-      else if (now.pitch * DEG < -10) say('Incline o celular um pouco para cima.', time);
+      else if (now.pitch * DEG > 6) say('Incline o celular um pouco para baixo.', time);
+      else if (now.pitch * DEG < -6) say('Incline o celular um pouco para cima.', time);
       else if (ahead < -3 / DEG) say(`Você voltou. Continue para a ${side}.`, time);
       else say(`Gire devagar para a ${side}, no mesmo lugar.`, time);
       if (Math.abs(s.heading) >= FULL) {

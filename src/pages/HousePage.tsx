@@ -78,7 +78,7 @@ export default function HousePage() {
   const { userId } = useAuth();
   const navigate = useNavigate();
   const cacheKey = `tour:${userId}:${houseId}`;
-  const { tour: sent, error, offline, reload } = useTour(cacheKey, () => loadTourOrPending(houseId, userId!));
+  const { tour: sent, error, offline, reload } = useTour(cacheKey, () => loadTourOrPending(houseId, userId!), true);
   const queue = usePending(userId);
   const waiting = queue.filter((p): p is PendingRoom => p.kind === 'room' && p.room.houseId === houseId);
   const pendingRooms = usePendingRooms(waiting);

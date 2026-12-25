@@ -102,6 +102,8 @@ export function TourViewer(props: Props) {
   /** Porta usada na última troca de cômodo. */
   const usedDoorRef = useRef<string | null>(null);
   const [loadedId, setLoadedId] = useState<string | null>(null);
+  /** Até a primeira foto abrir, mostra a miniatura no lugar da tela vazia. */
+  const [opened, setOpened] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   // Os eventos do viewer são registrados uma vez só e leem sempre o estado atual.
@@ -128,7 +130,7 @@ export function TourViewer(props: Props) {
       leavingRef.current = false;
       if (viewerRef.current === viewer && live.current.room.id === room.id) leave();
     };
-    viewer.animate({ yaw: hotspot.yaw, pitch: hotspot.pitch, zoom: Math.min(100, viewer.getZoomLevel() + 25), speed: 450 }).then(go);
+    viewer.animate({ yaw: hotspot.yaw, pitch: hotspot.pitch, zoom: Math.min(100, viewer.getZoomLevel() + 25), speed: 220 }).then(go);
   }
   const activateRef = useRef(activate);
   activateRef.current = activate;
@@ -210,7 +212,7 @@ export function TourViewer(props: Props) {
           return shownPano;
         },
         position: view,
-        transition: previous && !reducedMotion() ? { effect: 'fade', rotation: false, speed: 500 } : false,
+        transition: previous && !reducedMotion() ? { effect: 'fade', rotation: false, speed: 220 } : false,
         showLoader: true,
       };
       const shown = await viewer.setPanorama(room.panoramaSrc, options);
@@ -221,6 +223,7 @@ export function TourViewer(props: Props) {
       loadedRef.current = room.id;
       shownRef.current = room.id;
       setLoadedId(room.id);
+      setOpened(true);
     };
     load().catch((err) => {
       if (cancelled) return;
@@ -230,6 +233,11 @@ export function TourViewer(props: Props) {
     });
     return () => { cancelled = true; };
   }, [room.id, photoKey, room.is_equirectangular, attempt]);
+
+  // A cópia do aparelho pode ter um link vencido: tenta de novo quando chega o novo.
+  useEffect(() => {
+    if (failed) setAttempt((n) => n + 1);
+  }, [room.panoramaSrc]);
 
   // Desenha as passagens do cômodo que já está na tela.
   useEffect(() => {
@@ -290,8 +298,9 @@ export function TourViewer(props: Props) {
     const abort = new AbortController();
     const neighbors = new Set(hotspots.filter((h) => h.from_room_id === room.id).map((h) => h.to_room_id));
     void (async () => {
-      for (const r of rooms) {
-        if (!neighbors.has(r.id) || !r.panoramaSrc) continue;
+      const nearFirst = [...rooms.filter((r) => neighbors.has(r.id)), ...rooms.filter((r) => !neighbors.has(r.id) && r.id !== room.id)].slice(0, 8);
+      for (const r of nearFirst) {
+        if (!r.panoramaSrc) continue;
         await fetch(r.panoramaSrc, { signal: abort.signal }).then((res) => res.blob()).catch(() => {});
         if (abort.signal.aborted) return;
       }
@@ -316,6 +325,7 @@ export function TourViewer(props: Props) {
   return (
     <div className="absolute inset-0">
       <div ref={containerRef} className={`size-full ${editing ? 'cursor-crosshair' : ''}`} />
+      {!opened && !failed && room.thumbnailSrc && <img src={room.thumbnailSrc} alt="" aria-hidden crossOrigin="anonymous" className="pointer-events-none absolute inset-0 size-full scale-105 object-cover blur-[3px]" />}
       {failed && (
         <div role="alert" className="absolute inset-0 z-10 grid place-items-center bg-noite/90 p-6 text-center text-white">
           <div>

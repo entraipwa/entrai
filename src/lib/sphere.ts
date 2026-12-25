@@ -5,8 +5,6 @@ import { canvasToJpeg } from './image';
 import { canvasOf, type Direction, type Ring } from './sweep';
 
 const RAD = Math.PI / 180;
-/** Inclinação das fotos do teto (+) e do chão (-). */
-export const SHOT_PITCH = 58 * RAD;
 /** Raio da logo na base do chão, onde ficariam os pés. */
 const LOGO_RADIUS = 21 * RAD;
 const MAX_PIXELS = 16_400_000;
@@ -15,8 +13,11 @@ export interface Shot extends Direction {
   photo: HTMLCanvasElement;
 }
 
-/** Fotos por lado: quanto mais fechada a lente, mais fotos para fechar o teto. */
-export const shotsPerSide = (focal: number) => (focal < 0.46 ? 4 : focal < 0.6 ? 6 : 8);
+/** Para onde mirar em cada foto. */
+export interface Goal {
+  heading: number;
+  pitch: number;
+}
 
 type Vector = [number, number, number];
 /** Eixos da câmera no mundo (leste, norte, alto): direita, cima e para onde olha. */
@@ -41,7 +42,58 @@ export function project(camera: ReturnType<typeof cameraAxes>, heading: number, 
   return { x: (focal * dot(d, camera.right)) / z, y: (focal * dot(d, camera.up)) / z };
 }
 
-interface Pixels { width: number; height: number; data: Uint8ClampedArray }
+/**
+ * Escolhe as fotos do teto e do chão para a lente medida: fileiras em volta, com
+ * sobra entre elas e com a volta, no menor número que não deixe buraco.
+ */
+export function planShots(focal: number, aspect: number, top: number, bottom: number, sign: number, from: number): Goal[] {
+  const GRID = 2; // graus
+  const MARGIN = 0.05; // sobra para a mira imperfeita
+  /** Alturas (de 2 em 2 graus) que a fileira cobre em toda a volta. */
+  const rowCover = (pitch: number, n: number) => {
+    const cameras = Array.from({ length: n }, (_, i) => cameraAxes({ heading: (i * 2 * Math.PI) / n, pitch: pitch * RAD, roll: 0 }));
+    return Array.from({ length: 90 / GRID + 1 }, (_, i) =>
+      [0, 0.2, 0.4, 0.6, 0.8, 1].every((t) =>
+        cameras.some((camera) => {
+          const p = project(camera, (t * Math.PI) / n, i * GRID * RAD, focal);
+          return p !== null && Math.abs(p.x) < aspect / 2 - MARGIN && Math.abs(p.y) < 0.5 - MARGIN;
+        }),
+      ),
+    );
+  };
+  const rows = [4, 5, 6, 8, 10, 12].flatMap((n) => Array.from({ length: 23 }, (_, i) => 32 + i * 2).map((pitch) => ({ n, pitch, cover: rowCover(pitch, n) })));
+  type Row = (typeof rows)[number];
+  const side = (edge: number, end: number): Row[] => {
+    let best: Row[] = [];
+    let least = Infinity;
+    const search = (start: number, chosen: Row[], count: number) => {
+      for (const row of rows) {
+        const total = count + row.n;
+        if (total >= least) continue;
+        let reached = Math.max(0, Math.floor(start / GRID));
+        if (!row.cover[reached]) continue;
+        while (row.cover[reached + 1]) reached++;
+        const degrees = reached * GRID;
+        if (degrees >= end) [best, least] = [[...chosen, row], total];
+        else if (degrees > start + 8 && chosen.length < 2) search(degrees - 6, [...chosen, row], total);
+      }
+    };
+    search(edge / RAD - 11, [], 0);
+    // Volta estreita demais para o plano: cobre o que der, o resto é preenchido.
+    return best.length ? best : rows.filter((r) => (r.n === 8 && r.pitch === 46) || (r.n === 4 && r.pitch === 74));
+  };
+  let heading = from;
+  const aim = (list: Row[], up: number) =>
+    list.flatMap(({ n, pitch }) => {
+      const goals = Array.from({ length: n }, (_, i) => ({ heading: heading + (sign * i * 2 * Math.PI) / n, pitch: up * pitch * RAD }));
+      heading = goals.at(-1)!.heading;
+      return goals;
+    });
+  // No chão a logo esconde a base.
+  return [...aim(side(top, 90), 1), ...aim(side(-bottom, 90 - LOGO_RADIUS / RAD + 5), -1)];
+}
+
+interface Pixels { width: number; height: number; data: Uint8ClampedArray<ArrayBufferLike> }
 function pixelsOf(source: HTMLCanvasElement, width: number): Pixels {
   // Reduz em duas etapas: de uma vez só, sobraria serrilhado.
   const half = canvasOf(Math.max(width, source.width / 4), (Math.max(width, source.width / 4) * source.height) / source.width);
@@ -53,7 +105,7 @@ function pixelsOf(source: HTMLCanvasElement, width: number): Pixels {
 
 interface Match { heading: number; pitch: number; colors: [number, number, number]; gray: number }
 
-/** Corrige a posição da foto comparando com a volta, e mede a diferença de cor. */
+/** Corrige a posição da foto comparando com o que já está montado, e mede a diferença de cor. */
 export function alignShot(shot: Direction, photo: Pixels, focal: number, points: Match[]): { pose: Direction; gain: [number, number, number] } {
   const { width: w, height: h, data } = photo;
   const at = (camera: ReturnType<typeof cameraAxes>, m: Match): number => {
@@ -126,7 +178,136 @@ export function alignShot(shot: Direction, photo: Pixels, focal: number, points:
   return { pose, gain };
 }
 
-interface Placed { photo: HTMLCanvasElement; pose: Direction; gain: [number, number, number] }
+interface Placed { photo: Pixels; pose: Direction }
+
+/** O que já foi montado, em tamanho pequeno: serve de referência para a próxima foto. */
+class Mosaic {
+  readonly width = 1024;
+  readonly height = 512;
+  readonly scale = 1024 / (2 * Math.PI);
+  private data = new Float32Array(this.width * this.height * 3);
+  private filled = new Uint8Array(this.width * this.height);
+
+  addRing(ring: Ring) {
+    const small = pixelsOf(ring.canvas, this.width);
+    const offset = Math.round((Math.PI / 2 - ring.top) * this.scale);
+    const skip = Math.round(2 * RAD * this.scale); // a beirada da volta pode ter linhas repetidas
+    for (let y = skip; y < small.height - skip; y++) {
+      for (let x = 0; x < this.width; x++) this.set(x, y + offset, small.data, (y * small.width + x) * 4);
+    }
+  }
+
+  private set(x: number, y: number, from: Uint8ClampedArray, i: number) {
+    const o = y * this.width + x;
+    if (y < 0 || y >= this.height || this.filled[o]) return;
+    this.filled[o] = 1;
+    this.data.set([from[i], from[i + 1], from[i + 2]], o * 3);
+  }
+
+  /** Percorre os pontos que a foto enxerga. */
+  private each({ pose, photo }: Placed, focal: number, step: number, visit: (x: number, y: number, heading: number, pitch: number, index: number) => void) {
+    const camera = cameraAxes(pose);
+    for (let y = 0; y < this.height; y += step) {
+      const pitch = Math.PI / 2 - (y + 0.5) / this.scale;
+      const jump = Math.max(step, Math.min(64, Math.round(step / Math.cos(pitch)))); // perto do polo os pontos se amontoam
+      for (let x = 0; x < this.width; x += step === 1 ? 1 : jump) {
+        const heading = (x + 0.5) / this.scale - Math.PI;
+        const p = project(camera, heading, pitch, focal);
+        if (!p) continue;
+        const px = Math.floor(p.x * photo.height + photo.width / 2);
+        const py = Math.floor(photo.height / 2 - p.y * photo.height);
+        if (px >= 2 && py >= 2 && px < photo.width - 2 && py < photo.height - 2) visit(x, y, heading, pitch, (py * photo.width + px) * 4);
+      }
+    }
+  }
+
+  points(shot: Placed, focal: number): Match[] {
+    const list: Match[] = [];
+    this.each(shot, focal, 2, (x, y, heading, pitch) => {
+      const o = y * this.width + x;
+      if (!this.filled[o]) return;
+      const [r, g, b] = this.data.subarray(o * 3, o * 3 + 3);
+      list.push({ heading, pitch, colors: [r, g, b], gray: r * 0.3 + g * 0.59 + b * 0.11 });
+    });
+    const every = Math.max(1, list.length / 1800);
+    return Array.from({ length: Math.floor(list.length / every) }, (_, i) => list[Math.floor(i * every)]);
+  }
+
+  add(shot: Placed, focal: number) {
+    this.each(shot, focal, 1, (x, y, _h, _p, index) => this.set(x, y, shot.photo.data, index));
+  }
+}
+
+/**
+ * Iguala luz e cor às da vizinhança, por região da foto: a câmera muda a
+ * exposição a cada mira, e um ajuste único deixaria a emenda à mostra.
+ */
+function matchColors(target: Pixels, small: Pixels, pose: Direction, focal: number, points: Match[], gain: [number, number, number]) {
+  const [columns, rows] = [6, 9];
+  const aspect = small.width / small.height;
+  const mine = new Float64Array(columns * rows * 3);
+  const reference = new Float64Array(columns * rows * 3);
+  const camera = cameraAxes(pose);
+  const pairs = points.flatMap((m) => {
+    const p = project(camera, m.heading, m.pitch, focal);
+    if (!p || Math.abs(p.x) > aspect / 2 - 0.01 || Math.abs(p.y) > 0.49) return [];
+    const i = (Math.floor((0.5 - p.y) * small.height) * small.width + Math.floor(p.x * small.height + small.width / 2)) * 4;
+    return [{ x: p.x, y: -p.y, colors: m.colors, own: [small.data[i], small.data[i + 1], small.data[i + 2]] }];
+  });
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const x = (column / (columns - 1) - 0.5) * aspect;
+      const y = row / (rows - 1) - 0.5;
+      const o = (row * columns + column) * 3;
+      for (const p of pairs) {
+        const w = Math.exp(-((p.x - x) ** 2 + (p.y - y) ** 2) / (2 * 0.13 ** 2));
+        for (const c of [0, 1, 2]) {
+          mine[o + c] += w * p.own[c];
+          reference[o + c] += w * p.colors[c];
+        }
+      }
+      // Longe de qualquer vizinho, vale o ajuste geral.
+      for (const c of [0, 1, 2]) {
+        const prior = 100 * (4 + pairs.length * 0.01);
+        reference[o + c] = Math.max(0.55, Math.min(1.8, (reference[o + c] + prior * gain[c]) / (mine[o + c] + prior)));
+      }
+    }
+  }
+  const { width: w, height: h, data } = target;
+  const line = new Float32Array(columns * 3);
+  for (let y = 0; y < h; y++) {
+    const v = (y / (h - 1)) * (rows - 1);
+    const row = Math.min(rows - 2, Math.floor(v));
+    for (let k = 0; k < line.length; k++) line[k] = reference[row * columns * 3 + k] * (1 - v + row) + reference[(row + 1) * columns * 3 + k] * (v - row);
+    for (let x = 0; x < w; x++) {
+      const u = (x / (w - 1)) * (columns - 1);
+      const column = Math.min(columns - 2, Math.floor(u));
+      const t = u - column;
+      const i = (y * w + x) * 4;
+      for (let c = 0; c < 3; c++) data[i + c] *= line[column * 3 + c] * (1 - t) + line[column * 3 + 3 + c] * t;
+    }
+  }
+}
+
+/** Preenche o que nenhuma foto cobriu com as cores em volta, desfocadas. */
+function fillHoles(ctx: CanvasRenderingContext2D) {
+  const { canvas } = ctx;
+  let source: HTMLCanvasElement = canvas;
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-over';
+  const layers: HTMLCanvasElement[] = [];
+  for (let width = 512; width >= 4; width /= 2) {
+    const small = canvasOf(width, width / 2);
+    small.ctx.imageSmoothingQuality = 'high';
+    small.ctx.drawImage(source, 0, 0, width, width / 2);
+    const image = small.ctx.getImageData(0, 0, width, width / 2);
+    for (let i = 3; i < image.data.length; i += 4) if (image.data[i] > 8) image.data[i] = 255;
+    small.ctx.putImageData(image, 0, 0);
+    layers.push((source = small.canvas));
+  }
+  for (const layer of layers) ctx.drawImage(layer, 0, 0, canvas.width, canvas.height);
+  ctx.restore();
+}
 
 /**
  * Pinta as fotos nas linhas `first` a `last` da imagem final, no processador e
@@ -135,7 +316,7 @@ interface Placed { photo: HTMLCanvasElement; pose: Direction; gain: [number, num
 async function paint(target: CanvasRenderingContext2D, photos: Placed[], focal: number, first: number, last: number, fade: [number, number] | null) {
   const width = target.canvas.width;
   const scale = width / (2 * Math.PI);
-  const cameras = photos.map(({ photo, pose, gain }) => {
+  const cameras = photos.map(({ photo, pose }) => {
     const { right, up, look } = cameraAxes(pose);
     // A parte que só depende da coluna é calculada uma vez.
     const columns = [right, up, look].map((axis) => Float32Array.from({ length: width }, (_, x) => {
@@ -143,7 +324,7 @@ async function paint(target: CanvasRenderingContext2D, photos: Placed[], focal: 
       return Math.sin(yaw) * axis[0] + Math.cos(yaw) * axis[1];
     }));
     const { width: w, height: h } = photo;
-    return { w, h, gain, right, up, look, columns, data: photo.getContext('2d')!.getImageData(0, 0, w, h).data };
+    return { w, h, right, up, look, columns, data: photo.data };
   });
 
   let pause = performance.now();
@@ -164,6 +345,7 @@ async function paint(target: CanvasRenderingContext2D, photos: Placed[], focal: 
         let b = 0;
         let a = 0;
         let sum = 0;
+        let inner = 0;
         for (const c of cameras) {
           const z = cos * c.columns[2][x] + sin * c.look[2];
           if (z < 0.05) continue;
@@ -173,6 +355,7 @@ async function paint(target: CanvasRenderingContext2D, photos: Placed[], focal: 
           if (py < 0 || py >= c.h - 1) continue;
           // O miolo da foto vale mais que a borda: emenda suave e pouca sobreposição.
           const edge = Math.min(px, c.w - 1 - px) * (2 / c.w) * Math.min(py, c.h - 1 - py) * (2 / c.h);
+          if (edge > inner) inner = edge;
           const weight = edge * edge * edge + 1e-6;
           const ix = px | 0;
           const iy = py | 0;
@@ -185,15 +368,16 @@ async function paint(target: CanvasRenderingContext2D, photos: Placed[], focal: 
           const w01 = (1 - fx) * fy * weight;
           const w11 = fx * fy * weight;
           const d = c.data;
-          r += (d[i] * w00 + d[i + 4] * w10 + d[j] * w01 + d[j + 4] * w11) * c.gain[0];
-          g += (d[i + 1] * w00 + d[i + 5] * w10 + d[j + 1] * w01 + d[j + 5] * w11) * c.gain[1];
-          b += (d[i + 2] * w00 + d[i + 6] * w10 + d[j + 2] * w01 + d[j + 6] * w11) * c.gain[2];
+          r += (d[i] * w00 + d[i + 4] * w10 + d[j] * w01 + d[j + 4] * w11);
+          g += (d[i + 1] * w00 + d[i + 5] * w10 + d[j + 1] * w01 + d[j + 5] * w11);
+          b += (d[i + 2] * w00 + d[i + 6] * w10 + d[j + 2] * w01 + d[j + 6] * w11);
           a += d[i + 3] * w00 + d[i + 7] * w10 + d[j + 3] * w01 + d[j + 7] * w11;
           sum += weight;
         }
         if (!sum) continue;
         const o = (row * width + x) * 4;
-        const mix = (cover * a) / sum / 255;
+        // Sobre a volta, some aos poucos também na beirada da foto; no vazio, vale inteira.
+        const mix = out[o + 3] < 255 ? 1 : ((fade ? cover * Math.min(1, inner * 6) : 1) * a) / sum / 255;
         out[o] += (r / sum - out[o]) * mix;
         out[o + 1] += (g / sum - out[o + 1]) * mix;
         out[o + 2] += (b / sum - out[o + 2]) * mix;
@@ -246,46 +430,37 @@ export async function composeSphere(ring: Ring, shots: Shot[]): Promise<Blob> {
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  ctx.fillStyle = '#111c3a';
-  ctx.fillRect(0, 0, width, height);
   ctx.imageSmoothingQuality = 'high';
-  const ringTop = (Math.PI / 2 - ring.top) * scale;
-  ctx.drawImage(ring.canvas, 0, ringTop, width, ring.canvas.height * zoom);
+  ctx.drawImage(ring.canvas, 0, Math.round((Math.PI / 2 - ring.top) * scale), width, Math.round(ring.canvas.height * zoom));
 
-  // Pontos da volta para comparar com as fotos.
-  const small = pixelsOf(ring.canvas, 1024);
-  const perRadian = small.width / (2 * Math.PI);
-  const points = (upper: boolean): Match[] => {
-    const list: Match[] = [];
-    const start = 3 * RAD; // a beirada da volta pode ter linhas repetidas
-    const depth = Math.min(38 * RAD, ring.top - ring.bottom - 2 * start);
-    for (let a = 0; a < depth; a += 1.1 * RAD) {
-      const pitch = upper ? ring.top - start - a : ring.bottom + start + a;
-      const y = Math.round((ring.top - pitch) * perRadian);
-      if (y < 0 || y >= small.height) continue;
-      for (let x = 0; x < small.width; x += 4) {
-        const i = (y * small.width + x) * 4;
-        const [r, g, b] = [small.data[i], small.data[i + 1], small.data[i + 2]];
-        list.push({ heading: (x + 0.5) / perRadian - Math.PI, pitch, colors: [r, g, b], gray: r * 0.3 + g * 0.59 + b * 0.11 });
-      }
-    }
-    return list;
-  };
-
+  const mosaic = new Mosaic();
+  mosaic.addRing(ring);
   for (const upper of [true, false]) {
-    const side = shots.filter((s) => s.pitch > 0 === upper);
-    if (!side.length) continue;
-    const reference = points(upper);
-    const placed = side.map((s): Placed => {
-      const start = { heading: s.heading - ring.first, pitch: s.pitch, roll: s.roll };
-      return { photo: s.photo, ...alignShot(start, pixelsOf(s.photo, Math.round((400 * s.photo.width) / s.photo.height)), ring.focal, reference) };
-    });
+    const placed: Placed[] = [];
+    for (const shot of shots) {
+      if (shot.pitch > 0 !== upper) continue;
+      // Cada foto se encaixa na volta e nas que já entraram.
+      const small = pixelsOf(shot.photo, Math.round((400 * shot.photo.width) / shot.photo.height));
+      const start = { heading: shot.heading - ring.first, pitch: shot.pitch, roll: shot.roll };
+      const points = mosaic.points({ photo: small, pose: start }, ring.focal);
+      const { pose, gain } = alignShot(start, small, ring.focal, points);
+      const { width: w, height: h } = shot.photo;
+      const photo = shot.photo.getContext('2d')!.getImageData(0, 0, w, h);
+      shot.photo.width = 0; // libera a memória
+      matchColors(photo, small, pose, ring.focal, points, gain);
+      placed.push({ photo, pose });
+      mosaic.add(placed.at(-1)!, ring.focal);
+      await new Promise((r) => setTimeout(r));
+    }
+    if (!placed.length) continue;
     const edge = upper ? ring.top : -ring.bottom;
     const fade: [number, number] = [edge - 9 * RAD, edge - 2 * RAD];
     const line = (pitch: number) => Math.round((Math.PI / 2 - pitch) * scale);
     await paint(ctx, placed, ring.focal, upper ? 0 : line(-fade[0]), upper ? line(fade[0]) : height, fade);
   }
-  const disc: Placed = { photo: await logoDisc(), pose: { heading: 0, pitch: -Math.PI / 2, roll: 0 }, gain: [1, 1, 1] };
-  await paint(ctx, [disc], 0.5 / Math.tan(LOGO_RADIUS), Math.round((Math.PI - LOGO_RADIUS * 1.5) * scale), height, null);
+  fillHoles(ctx);
+  const disc = await logoDisc();
+  const logo: Placed = { photo: disc.getContext('2d')!.getImageData(0, 0, disc.width, disc.height), pose: { heading: 0, pitch: -Math.PI / 2, roll: 0 } };
+  await paint(ctx, [logo], 0.5 / Math.tan(LOGO_RADIUS), Math.round((Math.PI - LOGO_RADIUS * 1.5) * scale), height, null);
   return writePano(await canvasToJpeg(canvas, 0.93), { fullWidth: width, fullHeight: height, croppedWidth: width, croppedHeight: height, croppedX: 0, croppedY: 0 });
 }

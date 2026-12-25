@@ -3,9 +3,13 @@ import { errorMessage, NotFoundError, PasswordError } from '../lib/api';
 import { forget, recall, remember } from '../lib/offline';
 import type { Tour } from '../types';
 
-/** Carrega um tour e, sem internet, usa a última cópia guardada no aparelho. */
-export function useTour(cacheKey: string, load: () => Promise<Tour>) {
-  const [tour, setTour] = useState<Tour | null>(null);
+/**
+ * Carrega um tour e, sem internet, usa a última cópia guardada no aparelho.
+ * `instant`: mostra a cópia já, enquanto busca a versão nova. Não serve para o
+ * link público, que pode ter sido desligado ou ganhado senha.
+ */
+export function useTour(cacheKey: string, load: () => Promise<Tour>, instant = false) {
+  const [tour, setTour] = useState<Tour | null>(() => (instant ? recall<Tour>(cacheKey) : null));
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
   const [needsPassword, setNeedsPassword] = useState(false);
@@ -45,7 +49,7 @@ export function useTour(cacheKey: string, load: () => Promise<Tour>) {
   }, [cacheKey]);
 
   useEffect(() => {
-    setTour(null);
+    setTour(instant ? recall<Tour>(cacheKey) : null);
     setError('');
     void reload();
     const again = () => void reload();
@@ -54,7 +58,7 @@ export function useTour(cacheKey: string, load: () => Promise<Tour>) {
       latest.current++;
       window.removeEventListener('online', again);
     };
-  }, [reload]);
+  }, [reload, cacheKey, instant]);
 
   return { tour, error, offline, needsPassword, reload };
 }

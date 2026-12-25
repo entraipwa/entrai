@@ -5,7 +5,7 @@ import { ErrorText } from '../components/Feedback';
 import { Sheet } from '../components/Sheet';
 import { useAuth } from '../hooks/useAuth';
 import { useOnSent, usePending } from '../hooks/useQueue';
-import { createHouse, errorMessage, isNetworkError, listHouses } from '../lib/api';
+import { createHouse, errorMessage, isNetworkError, listHouses, loadTour } from '../lib/api';
 import { APP_NAME, LOGO } from '../lib/brand';
 import { forgetEverything, recall, remember } from '../lib/offline';
 import { discard, enqueue } from '../lib/queue';
@@ -16,7 +16,7 @@ export function HousesPage() {
   const { userId } = useAuth();
   const navigate = useNavigate();
   const pending = usePending(userId);
-  const [houses, setHouses] = useState<HouseSummary[] | null>(null);
+  const [houses, setHouses] = useState<HouseSummary[] | null>(() => recall<HouseSummary[]>(`imoveis:${userId}`));
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -39,6 +39,24 @@ export function HousesPage() {
   }, [userId]);
   useEffect(load, [load]);
   useOnSent(load);
+
+  // Deixa os imóveis prontos no aparelho, para abrirem na hora.
+  useEffect(() => {
+    if (!houses || !navigator.onLine) return;
+    let stopped = false;
+    const timer = setTimeout(async () => {
+      for (const { id } of houses.slice(0, 6)) {
+        const key = `tour:${userId}:${id}`;
+        if (stopped) return;
+        if (recall(key)) continue;
+        await loadTour(id, userId!).then((tour) => !stopped && remember(key, tour)).catch(() => {});
+      }
+    }, 600);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [houses, userId]);
 
   const waitingRooms = pending.filter((p) => p.kind === 'room');
   const refused = pending.filter((p) => p.error);

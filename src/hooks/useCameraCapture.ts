@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { canvasToJpeg } from '../lib/image';
+import { widerBy } from '../lib/lens';
+import { GRAY_HEIGHT, toGray, type Gray } from '../lib/sweep';
 
 export type CameraStatus = 'starting' | 'ready' | 'error';
 export type Facing = 'environment' | 'user';
@@ -20,14 +22,83 @@ function explain(err: unknown): string {
   }
 }
 
-/** Acha a lente ultra-angular quando o navegador a mostra como outra câmera traseira. */
-function findWide(devices: MediaDeviceInfo[], current: string | undefined): MediaDeviceInfo | undefined {
-  const cameras = devices.filter((d) => d.kind === 'videoinput' && d.deviceId !== current);
-  // iPhone: "Back Ultra Wide Camera". Android: "camera2 2, facing back".
-  return (
-    cameras.find((d) => /ultra/i.test(d.label) && !/front|frontal/i.test(d.label)) ??
-    cameras.find((d) => /^camera2? \d+, facing back/i.test(d.label))
-  );
+type Open = (which: MediaTrackConstraints) => Promise<MediaStream>;
+/** Lentes traseiras deste aparelho. `zoom`: a ampla é a mesma câmera com o zoom no mínimo. */
+interface Lenses { normal?: string; wide?: string; zoom?: number }
+const LENSES_KEY = 'entrai-lentes';
+
+function savedLenses(): Lenses | null {
+  try {
+    return JSON.parse(localStorage.getItem(LENSES_KEY) ?? 'null') as Lenses | null;
+  } catch {
+    return null;
+  }
+}
+
+/** Um quadro pequeno e cinza, depois que a imagem clareia. */
+async function glance(stream: MediaStream): Promise<Gray | null> {
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.srcObject = stream;
+  try {
+    await video.play();
+    await new Promise((r) => setTimeout(r, 450));
+    const canvas = document.createElement('canvas');
+    canvas.height = GRAY_HEIGHT;
+    canvas.width = Math.round((GRAY_HEIGHT * video.videoWidth) / video.videoHeight);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return toGray(ctx.getImageData(0, 0, canvas.width, canvas.height));
+  } catch {
+    return null;
+  } finally {
+    video.srcObject = null;
+  }
+}
+
+const zoomTo = (track: MediaStreamTrack, zoom: number) => track.applyConstraints({ advanced: [{ zoom } as MediaTrackConstraintSet] }).then(() => true, () => false);
+
+/**
+ * Abre as câmeras traseiras uma a uma e vê qual enxerga mais. Pára `stream`.
+ * `sure` = false: a cena não ajudou (parede lisa) e a escolha foi pelo nome.
+ */
+async function findLenses(stream: MediaStream, open: Open, cancelled: () => boolean): Promise<{ lenses: Lenses; sure: boolean }> {
+  const track = stream.getVideoTracks()[0];
+  const main = track.getSettings().deviceId;
+  const first = await glance(stream);
+  const zoom = (track.getCapabilities?.() as { zoom?: { min: number } } | undefined)?.zoom;
+  if (zoom && zoom.min < 0.9 && (await zoomTo(track, zoom.min))) {
+    const second = await glance(stream);
+    const ratio = first && second && widerBy(first, second);
+    // Alguns navegadores aceitam o zoom e não mudam nada: só vale se a imagem abriu.
+    if (!ratio || ratio > 1.15) {
+      stream.getTracks().forEach((t) => t.stop());
+      return { lenses: { normal: main, wide: main, zoom: zoom.min }, sure: Boolean(ratio) };
+    }
+  }
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  stream.getTracks().forEach((t) => t.stop()); // o Android não abre duas câmeras ao mesmo tempo
+  const others = devices.filter((d) => d.kind === 'videoinput' && d.deviceId !== main && !/front|frontal|user/i.test(d.label) && /ultra|back|rear|tras/i.test(d.label)).slice(0, 3);
+  const found: { id: string; ratio: number | null }[] = [];
+  for (const { deviceId: id } of others) {
+    if (cancelled()) break;
+    try {
+      const other = await open({ deviceId: { exact: id } });
+      const view = await glance(other);
+      other.getTracks().forEach((t) => t.stop());
+      found.push({ id, ratio: first && view ? widerBy(first, view) : null });
+    } catch {
+      // Câmera que o navegador lista mas não abre.
+    }
+  }
+  const known = found.filter((f): f is { id: string; ratio: number } => f.ratio !== null).sort((a, b) => b.ratio - a.ratio);
+  if (known[0]?.ratio > 1.2) return { lenses: { normal: main, wide: known[0].id }, sure: true };
+  const narrower = known.find((f) => f.ratio < 0.83);
+  if (known.length === found.length) return { lenses: narrower ? { normal: narrower.id, wide: main } : { normal: main }, sure: !cancelled() };
+  const guess = others.find((d) => /ultra/i.test(d.label)) ?? others.find((d) => found.some((f) => f.id === d.deviceId && f.ratio === null));
+  return { lenses: { normal: main, wide: guess?.deviceId }, sure: false };
 }
 
 /** Câmera ao vivo. Liga enquanto `active` for verdadeiro e desliga sozinha depois. */
@@ -62,10 +133,13 @@ export function useCameraCapture(active: boolean, wide: boolean) {
         return fail('A câmera ao vivo só funciona em endereços https:// ou localhost.');
       }
       try {
-        const open = (which: MediaTrackConstraints) =>
+        const open: Open = (which) =>
           navigator.mediaDevices.getUserMedia({ audio: false, video: { ...which, width: { ideal: 3840 }, height: { ideal: 2160 } } });
         const main: MediaTrackConstraints = { facingMode: { ideal: facing } };
-        stream = await open(main);
+        const saved = facing === 'environment' ? savedLenses() : null;
+        const savedId = saved && (wide ? (saved.wide ?? saved.normal) : saved.normal);
+        let lenses = saved;
+        stream = await (savedId ? open({ deviceId: { exact: savedId } }).catch(() => ((lenses = null), open(main))) : open(main));
         // O modal pode ter fechado enquanto a pessoa respondia à permissão.
         if (cancelled) return stop();
 
@@ -73,25 +147,24 @@ export function useCameraCapture(active: boolean, wide: boolean) {
         let wideReady = false;
         let wideOn = false;
         if (facing === 'environment') {
-          const track = stream.getVideoTracks()[0];
-          const zoom = (track.getCapabilities?.() as { zoom?: { min: number } } | undefined)?.zoom;
-          if (zoom && zoom.min < 0.9) {
-            wideReady = true;
-            if (wide) wideOn = await track.applyConstraints({ advanced: [{ zoom: zoom.min } as MediaTrackConstraintSet] }).then(() => true, () => false);
-          } else {
-            const other = findWide(await navigator.mediaDevices.enumerateDevices(), track.getSettings().deviceId);
-            wideReady = Boolean(other);
-            if (other && wide && !cancelled) {
-              stop(); // o Android não abre duas câmeras ao mesmo tempo
+          if (!lenses && wide) {
+            const search = await findLenses(stream, open, () => cancelled);
+            if (cancelled) return;
+            lenses = search.lenses;
+            if (search.sure) {
               try {
-                stream = await open({ deviceId: { exact: other.deviceId } });
-                wideOn = true;
+                localStorage.setItem(LENSES_KEY, JSON.stringify(lenses));
               } catch {
-                wideReady = false;
-                stream = await open(main);
+                // Sem armazenamento: confere de novo na próxima vez.
               }
             }
+            const id = lenses.wide ?? lenses.normal;
+            stream = await (id ? open({ deviceId: { exact: id } }) : open(main)).catch(() => ((lenses = {}), open(main)));
+            if (cancelled) return stop();
           }
+          wideReady = Boolean(lenses?.wide);
+          wideOn = wideReady && wide;
+          if (wideOn && lenses?.zoom) wideOn = await zoomTo(stream.getVideoTracks()[0], lenses.zoom);
           if (cancelled) return stop();
         }
         setHasWide(wideReady);

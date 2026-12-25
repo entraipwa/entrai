@@ -117,7 +117,7 @@ export function RoomCameraModal({ onPhoto, onClose }: Props) {
                 <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/20">
                   <div className="h-full rounded-full bg-luz" style={{ width: `${(sweep.state === 'aiming' && sweep.target ? sweep.target.index / sweep.target.total : sweep.degrees / 360) * 100}%` }} />
                 </div>
-                <p className="mt-1 text-center text-sm text-white/80 tabular-nums">{sweep.state === 'aiming' ? (sweep.target ? `${sweep.target.index < sweep.target.total / 2 ? 'Teto' : 'Chão'}: foto ${sweep.target.index + 1} de ${sweep.target.total}` : 'Agora o teto e o chão') : `${sweep.degrees}° de 360°`}</p>
+                <p className="mt-1 text-center text-sm text-white/80 tabular-nums">{sweep.state === 'aiming' ? (sweep.target ? `${sweep.target.up ? 'Teto' : 'Chão'}: foto ${sweep.target.index + 1} de ${sweep.target.total}` : 'Agora o teto e o chão') : `${sweep.degrees}° de 360°`}</p>
               </div>
             </>
           )}
@@ -195,7 +195,7 @@ export function RoomCameraModal({ onPhoto, onClose }: Props) {
               : sweep.state === 'running'
                 ? mode === 'full' ? 'Primeiro a volta completa. Depois, o teto e o chão.' : 'Ao completar a volta, a foto fica pronta sozinha. Dá para parar antes, a partir de 60°.'
               : mode === 'full'
-                ? 'Uma volta com o celular em pé e depois 8 fotos do teto e do chão, seguindo as bolinhas. Leva cerca de 1 minuto.'
+                ? 'Uma volta com o celular em pé e depois as fotos do teto e do chão, seguindo as bolinhas.'
                 : `Fique no meio do cômodo com o celular em pé, toque no botão e gire o corpo devagar.${hasWide ? ' A lente 0,5x mostra mais chão e teto.' : ''}`}
           </p>
           <input ref={nativeRef} type="file" accept="image/*" capture="environment" hidden onChange={pick} />

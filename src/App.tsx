@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { Link, Route, Routes } from 'react-router';
 import { FullScreenMessage, Loading } from './components/Feedback';
 import { useAuth } from './hooks/useAuth';
@@ -9,8 +9,9 @@ import { InvitePage } from './pages/InvitePage';
 import { LoginPage } from './pages/LoginPage';
 import { NewPasswordPage } from './pages/NewPasswordPage';
 
-// O viewer 360° é pesado: só baixa quando alguém abre um tour.
-const HousePage = lazy(() => import('./pages/HousePage'));
+// O viewer 360° é pesado: não atrasa a primeira tela.
+const loadHousePage = () => import('./pages/HousePage');
+const HousePage = lazy(loadHousePage);
 const SharedTourPage = lazy(() => import('./pages/SharedTourPage'));
 
 function Private({ children }: { children: ReactNode }) {
@@ -20,7 +21,12 @@ function Private({ children }: { children: ReactNode }) {
 }
 
 export default function App() {
-  useQueueSync(useAuth().userId);
+  const { userId } = useAuth();
+  useQueueSync(userId);
+  // Baixa o tour logo depois da primeira tela, para o imóvel abrir sem espera.
+  useEffect(() => {
+    if (userId) void loadHousePage().catch(() => {});
+  }, [userId]);
   if (!isConfigured) {
     return (
       <FullScreenMessage title="Falta ligar o Supabase">

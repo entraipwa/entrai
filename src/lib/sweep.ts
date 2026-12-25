@@ -131,7 +131,7 @@ export function pixelsPerRadian(steps: Step[], focalGuess: number): number {
 }
 
 /** Junta sensor e imagem. `heading` já vem contínuo (sem voltar ao passar de 180°). */
-export function solve(steps: Step[], closing: { dx: number } | null, focalGuess: number): { focal: number; angles: { heading: number; pitch: number }[]; closed: boolean } {
+export function solve(steps: Step[], closing: { dx: number; dy?: number } | null, focalGuess: number): { focal: number; angles: { heading: number; pitch: number }[]; closed: boolean } {
   const perRadian = pixelsPerRadian(steps, focalGuess);
 
   const angles: { heading: number; pitch: number }[] = [];
@@ -152,6 +152,12 @@ export function solve(steps: Step[], closing: { dx: number } | null, focalGuess:
     // A última fatia mostra o mesmo lugar que a primeira: o que sobra é erro, dividido entre todas.
     const scale = (Math.sign(end) * 2 * Math.PI + closing.dx / perRadian) / end;
     if (Math.abs(scale - 1) < 0.025) angles.forEach((a) => (a.heading *= scale));
+    // O mesmo na vertical: sem isto, a emenda da volta vira um degrau.
+    const error = angles.at(-1)!.pitch - angles[0].pitch + (closing.dy ?? 0) / perRadian;
+    if (closing.dy !== undefined && Math.abs(error) < 5 * RAD) {
+      const last = angles.length - 1;
+      angles.forEach((a, i) => (a.pitch -= (error * i) / last));
+    }
   }
   return { focal: perRadian / STRETCH, angles, closed };
 }
@@ -164,6 +170,19 @@ export const canvasOf = (width: number, height: number) => {
   if (!ctx) throw new Error('Não foi possível montar a panorâmica.');
   return { canvas, ctx };
 };
+
+/** Lente medida até aqui, em alturas do vídeo. */
+export const lensFrom = (steps: Step[], focalGuess: number) => pixelsPerRadian(steps, focalGuess) / STRETCH / GRAY_HEIGHT;
+
+/** Até onde, na vertical, quase todas as fatias têm imagem. `focal` em alturas da fatia. */
+export function ringLimits(all: number[], focal: number): { top: number; bottom: number } {
+  const pitches = [...all].sort((a, b) => a - b);
+  const reach = Math.atan(0.5 / focal);
+  return {
+    top: Math.min(MAX_REACH, pitches[Math.floor(pitches.length * 0.08)] + reach),
+    bottom: Math.max(-MAX_REACH, pitches[Math.ceil(pitches.length * 0.92) - 1] - reach),
+  };
+}
 
 /** A volta montada, na projeção do tour. */
 export interface Ring {
@@ -181,7 +200,7 @@ export interface Ring {
   focal: number;
 }
 
-export async function composeRing(slices: HTMLCanvasElement[], steps: Step[], closing: { dx: number } | null, focalGuess: number): Promise<Ring> {
+export async function composeRing(slices: HTMLCanvasElement[], steps: Step[], closing: { dx: number; dy?: number } | null, focalGuess: number): Promise<Ring> {
   const solved = solve(steps, closing, focalGuess);
   const { closed } = solved;
   const sliceHeight = slices[0].height;
@@ -195,11 +214,8 @@ export async function composeRing(slices: HTMLCanvasElement[], steps: Step[], cl
   const zoom = scale / focal;
   const width = Math.floor(scale * span);
 
-  // Até onde quase todas as fatias têm imagem; nas poucas que faltar, repete a borda.
-  const pitches = parts.map((p) => p.pitch).sort((a, b) => a - b);
-  const reach = Math.atan(sliceHeight / 2 / focal);
-  const top = Math.min(MAX_REACH, pitches[Math.floor(pitches.length * 0.08)] + reach);
-  const bottom = Math.max(-MAX_REACH, pitches[Math.ceil(pitches.length * 0.92) - 1] - reach);
+  // Nas poucas fatias em que faltar imagem, repete a borda.
+  const { top, bottom } = ringLimits(parts.map((p) => p.pitch), focal / sliceHeight);
   const height = Math.floor((top - bottom) * scale);
   const final = canvasOf(width, height);
   const BAND = 24; // linhas por faixa: dentro dela a curva da projeção é desprezível
