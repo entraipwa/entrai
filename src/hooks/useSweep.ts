@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { cameraDirection, composeSweep, FOCAL_GUESS, GRAY_HEIGHT, measureShift, SLICE_HEIGHT, STEP, toGray, turn, type Direction, type Gray, type Step } from '../lib/sweep';
+import { cameraDirection, composeSweep, FOCAL_GUESS, FOCAL_GUESS_WIDE, GRAY_HEIGHT, measureShift, pixelsPerRadian, sliceHeightFor, STEP, toGray, turn, type Direction, type Gray, type Step } from '../lib/sweep';
 
 const DEG = 180 / Math.PI;
 const MIN_DEGREES = 60;
@@ -14,11 +14,12 @@ interface Session {
   heading: number;
   raw: number;
   sign: number;
+  focalGuess: number;
 }
 type SensorEvent = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<string> };
 
 /** Panorâmica guiada: começa com `start`, termina sozinha na volta completa ou com `finish`. */
-export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: (photo: Blob) => void) {
+export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: (photo: Blob) => void, wide: boolean) {
   const previewRef = useRef<HTMLCanvasElement>(null);
   const [state, setState] = useState<'idle' | 'running' | 'composing'>('idle');
   const [degrees, setDegrees] = useState(0);
@@ -58,10 +59,10 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
       let closing: { dx: number } | null = null;
       const extra = Math.abs(s.heading) - 2 * Math.PI;
       if (extra > -0.1) {
-        const guess = { dx: s.sign * extra * FOCAL_GUESS * GRAY_HEIGHT, dy: 0 };
-        closing = measureShift(s.firstGray, s.lastGray, guess, { x: 24, y: 10 });
+        const perRadian = pixelsPerRadian(s.steps, s.focalGuess);
+        closing = measureShift(s.firstGray, s.lastGray, perRadian, { dx: s.sign * extra * perRadian, dy: 0 }, { x: Math.ceil(perRadian * 0.13), y: 10 });
       }
-      const photo = await composeSweep(s.slices, s.steps, closing);
+      const photo = await composeSweep(s.slices, s.steps, closing, s.focalGuess);
       if (aliveRef.current) onPhotoRef.current(photo);
     } catch (err) {
       console.error('Panorâmica:', err);
@@ -114,26 +115,36 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
     small.height = GRAY_HEIGHT;
     small.width = Math.round(GRAY_HEIGHT * aspect);
     const smallCtx = small.getContext('2d', { willReadFrequently: true })!;
-    const focal = FOCAL_GUESS * GRAY_HEIGHT;
+    const focalGuess = wide ? FOCAL_GUESS_WIDE : FOCAL_GUESS;
+    const sliceHeight = sliceHeightFor(video.videoHeight, focalGuess);
     const preview = previewRef.current?.getContext('2d');
     if (preview) preview.clearRect(0, 0, preview.canvas.width, preview.canvas.height);
 
     const grab = (direction: Direction, heading: number) => {
-      smallCtx.drawImage(video, 0, 0, small.width, small.height);
+      // Endireitado também aqui: tombado, girar para o lado pareceria subir ou descer.
+      const tilt = Math.max(-0.2, Math.min(0.2, direction.roll));
+      smallCtx.setTransform(1, 0, 0, 1, small.width / 2, small.height / 2);
+      smallCtx.rotate(tilt);
+      smallCtx.drawImage(video, -small.width / 2, -small.height / 2, small.width, small.height);
       const gray = toGray(smallCtx.getImageData(0, 0, small.width, small.height));
       const s = session.current;
       const last = s?.steps.at(-1);
       const change = last ? heading - last.heading : 0;
       // Fatia larga o bastante para emendar com a anterior, mesmo num giro rápido.
-      const angle = 2 * Math.max(STEP + 0.4 / DEG, Math.abs(change) * 1.15 + 0.4 / DEG);
+      const angle = 2 * Math.max(STEP + 0.8 / DEG, Math.abs(change) * 1.2 + 0.8 / DEG);
       const slice = document.createElement('canvas');
-      slice.height = SLICE_HEIGHT;
-      slice.width = Math.min(Math.round(SLICE_HEIGHT * aspect), Math.round(angle * 1.15 * FOCAL_GUESS * SLICE_HEIGHT));
-      const zoom = video.videoHeight / SLICE_HEIGHT;
-      const w = slice.width * zoom;
+      // Enquanto a lente não foi medida, guarda uma fatia mais larga por segurança.
+      const perRadian = pixelsPerRadian(s?.steps ?? [], focalGuess);
+      const lens = Math.max((perRadian / GRAY_HEIGHT) * 1.15, (s?.steps.length ?? 0) < 8 ? 0.9 : 0);
+      slice.height = sliceHeight;
+      slice.width = Math.min(Math.round(sliceHeight * aspect), Math.round(angle * lens * sliceHeight));
+      const zoom = sliceHeight / video.videoHeight;
       const ctx = slice.getContext('2d')!;
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(video, (video.videoWidth - w) / 2, 0, w, video.videoHeight, 0, 0, slice.width, SLICE_HEIGHT);
+      // Endireita a foto quando a mão tomba o celular para um lado.
+      ctx.translate(slice.width / 2, sliceHeight / 2);
+      ctx.rotate(tilt);
+      ctx.drawImage(video, (-video.videoWidth * zoom) / 2, -sliceHeight / 2, video.videoWidth * zoom, sliceHeight);
       if (preview) {
         const { width: pw, height: ph } = preview.canvas;
         const pieceWidth = Math.ceil((pw * Math.max(Math.abs(change), STEP)) / (2 * Math.PI)) + 1;
@@ -141,11 +152,11 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
         preview.drawImage(slice, (s?.sign ?? 1) < 0 ? pw - x - pieceWidth : x, 0, pieceWidth, ph);
       }
       if (!s || !last) {
-        session.current = { steps: [{ heading: 0, pitch: direction.pitch, shift: null }], slices: [slice], firstGray: gray, lastGray: gray, heading: 0, raw: direction.heading, sign: 0 };
+        session.current = { steps: [{ heading: 0, pitch: direction.pitch, shift: null }], slices: [slice], firstGray: gray, lastGray: gray, heading: 0, raw: direction.heading, sign: 0, focalGuess };
         return;
       }
-      const guess = { dx: change * focal * 1.1, dy: -(direction.pitch - last.pitch) * focal };
-      const shift = Math.abs(change) > 12 / DEG ? null : measureShift(s.lastGray, gray, guess, { x: 5 + Math.ceil(Math.abs(guess.dx) * 0.4), y: 4 });
+      const guess = { dx: change * perRadian, dy: -(direction.pitch - last.pitch) * perRadian };
+      const shift = Math.abs(change) > 12 / DEG ? null : measureShift(s.lastGray, gray, perRadian, guess, { x: 5 + Math.ceil(Math.abs(guess.dx) * 0.5), y: 4 });
       s.steps.push({ heading, pitch: direction.pitch, shift });
       s.slices.push(slice);
       s.lastGray = gray;
@@ -196,7 +207,7 @@ export function useSweep(videoRef: RefObject<HTMLVideoElement | null>, onPhoto: 
       else requestAnimationFrame(frame);
     };
     next();
-  }, [videoRef, cancel, finish]);
+  }, [videoRef, cancel, finish, wide]);
 
   return { state, degrees, hint, error, canFinish: degrees >= MIN_DEGREES, previewRef, start, finish, cancel };
 }

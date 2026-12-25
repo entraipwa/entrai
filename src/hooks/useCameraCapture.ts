@@ -20,13 +20,27 @@ function explain(err: unknown): string {
   }
 }
 
+/** Acha a lente ultra-angular quando o navegador a mostra como outra câmera traseira. */
+function findWide(devices: MediaDeviceInfo[], current: string | undefined): MediaDeviceInfo | undefined {
+  const cameras = devices.filter((d) => d.kind === 'videoinput' && d.deviceId !== current);
+  // iPhone: "Back Ultra Wide Camera". Android: "camera2 2, facing back".
+  return (
+    cameras.find((d) => /ultra/i.test(d.label) && !/front|frontal/i.test(d.label)) ??
+    cameras.find((d) => /^camera2? \d+, facing back/i.test(d.label))
+  );
+}
+
 /** Câmera ao vivo. Liga enquanto `active` for verdadeiro e desliga sozinha depois. */
-export function useCameraCapture(active: boolean) {
+export function useCameraCapture(active: boolean, wide: boolean) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [status, setStatus] = useState<CameraStatus>('starting');
   const [error, setError] = useState('');
   const [facing, setFacing] = useState<Facing>('environment');
   const [canSwitch, setCanSwitch] = useState(false);
+  /** Este aparelho libera a lente ampla. */
+  const [hasWide, setHasWide] = useState(false);
+  /** A lente ampla está em uso agora. */
+  const [isWide, setIsWide] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -48,12 +62,40 @@ export function useCameraCapture(active: boolean) {
         return fail('A câmera ao vivo só funciona em endereços https:// ou localhost.');
       }
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: { ideal: facing }, width: { ideal: 3840 }, height: { ideal: 2160 } },
-        });
+        const open = (which: MediaTrackConstraints) =>
+          navigator.mediaDevices.getUserMedia({ audio: false, video: { ...which, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+        const main: MediaTrackConstraints = { facingMode: { ideal: facing } };
+        stream = await open(main);
         // O modal pode ter fechado enquanto a pessoa respondia à permissão.
         if (cancelled) return stop();
+
+        // Os nomes das câmeras só aparecem depois da permissão.
+        let wideReady = false;
+        let wideOn = false;
+        if (facing === 'environment') {
+          const track = stream.getVideoTracks()[0];
+          const zoom = (track.getCapabilities?.() as { zoom?: { min: number } } | undefined)?.zoom;
+          if (zoom && zoom.min < 0.9) {
+            wideReady = true;
+            if (wide) wideOn = await track.applyConstraints({ advanced: [{ zoom: zoom.min } as MediaTrackConstraintSet] }).then(() => true, () => false);
+          } else {
+            const other = findWide(await navigator.mediaDevices.enumerateDevices(), track.getSettings().deviceId);
+            wideReady = Boolean(other);
+            if (other && wide && !cancelled) {
+              stop(); // o Android não abre duas câmeras ao mesmo tempo
+              try {
+                stream = await open({ deviceId: { exact: other.deviceId } });
+                wideOn = true;
+              } catch {
+                wideReady = false;
+                stream = await open(main);
+              }
+            }
+          }
+          if (cancelled) return stop();
+        }
+        setHasWide(wideReady);
+        setIsWide(wideOn);
 
         stream.getVideoTracks()[0].addEventListener('ended', () => fail('A câmera foi interrompida.'));
         const video = videoRef.current;
@@ -75,7 +117,7 @@ export function useCameraCapture(active: boolean) {
       cancelled = true;
       stop();
     };
-  }, [active, facing, attempt]);
+  }, [active, facing, wide, attempt]);
 
   // Ao voltar de outro app, alguns celulares deixam o vídeo parado ou sem câmera.
   useEffect(() => {
@@ -104,5 +146,5 @@ export function useCameraCapture(active: boolean) {
   const switchCamera = useCallback(() => setFacing((f) => (f === 'environment' ? 'user' : 'environment')), []);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
-  return { videoRef, status, error, facing, canSwitch, capture, switchCamera, retry };
+  return { videoRef, status, error, facing, hasWide, isWide, canSwitch, capture, switchCamera, retry };
 }

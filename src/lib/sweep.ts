@@ -1,17 +1,21 @@
 // Panorâmica feita girando o celular: guarda fatias do centro do vídeo e as
 // junta no fim. O sensor de movimento diz a direção; a comparação entre fatias
 // vizinhas corrige os erros finos e descobre a abertura real da lente.
+import { writePano } from './gpano';
 import { canvasToJpeg } from './image';
-import { PHOTO_VERTICAL_FOV } from './panorama';
 
 const RAD = Math.PI / 180;
 /** Distância focal, em alturas do vídeo em pé, de uma câmera comum. Só o ponto de partida. */
 export const FOCAL_GUESS = 0.785;
+/** O mesmo para a lente ultra-angular (0,5x). */
+export const FOCAL_GUESS_WIDE = 0.4;
 /** Uma fatia a cada tantos graus. */
 export const STEP = 2.5 * RAD;
 const OUTPUT_WIDTH = 5760;
 /** Altura guardada das fatias: a nitidez que cabe na largura final. */
-export const SLICE_HEIGHT = Math.round(OUTPUT_WIDTH / (2 * Math.PI) / FOCAL_GUESS);
+export const sliceHeightFor = (videoHeight: number, focalGuess: number) => Math.round(Math.min(videoHeight, OUTPUT_WIDTH / (2 * Math.PI) / focalGuess, 2000));
+/** Teto e chão: acima disto a projeção estica demais. */
+const MAX_REACH = 55 * RAD;
 export const GRAY_HEIGHT = 200;
 
 export interface Direction {
@@ -19,6 +23,8 @@ export interface Direction {
   heading: number;
   /** Acima (+) ou abaixo (-) do horizonte. */
   pitch: number;
+  /** Celular tombado para a direita (+) ou para a esquerda (-). */
+  roll: number;
 }
 
 /** Direção da câmera traseira a partir do sensor, em qualquer posição do aparelho. */
@@ -27,11 +33,15 @@ export function cameraDirection(alpha: number, beta: number, gamma: number): Dir
   const x = -(Math.cos(a) * Math.sin(g) + Math.sin(a) * Math.sin(b) * Math.cos(g));
   const y = -(Math.sin(a) * Math.sin(g) - Math.cos(a) * Math.sin(b) * Math.cos(g));
   const z = -Math.cos(b) * Math.cos(g);
-  return { heading: Math.atan2(x, y), pitch: Math.asin(Math.max(-1, Math.min(1, z))) };
+  return { heading: Math.atan2(x, y), pitch: Math.asin(Math.max(-1, Math.min(1, z))), roll: Math.atan2(Math.cos(b) * Math.sin(g), Math.sin(b)) };
 }
 
 /** Diferença entre dois ângulos, de -π a π. */
 export const turn = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
+/** Meia largura comparada, em distâncias focais, e quanto ela aumenta o deslocamento medido. */
+const MEASURED_AREA = 0.22;
+const STRETCH = 1 + MEASURED_AREA ** 2 / 3;
 
 export interface Gray {
   width: number;
@@ -49,12 +59,15 @@ export function toGray({ width, height, data }: { width: number; height: number;
  * Quanto a cena andou entre dois quadros: `after(x, y)` = `before(x + dx, y + dy)`.
  * Devolve null quando não dá para ter certeza (parede lisa, borrão).
  */
-export function measureShift(before: Gray, after: Gray, guess: { dx: number; dy: number }, range: { x: number; y: number }): { dx: number; dy: number } | null {
+export function measureShift(before: Gray, after: Gray, focal: number, guess: { dx: number; dy: number }, range: { x: number; y: number }): { dx: number; dy: number } | null {
   const { width: w, height: h } = before;
   const cx = Math.round(guess.dx);
   const cy = Math.round(guess.dy);
   const columns = 2 * range.x + 1;
   const rows = 2 * range.y + 1;
+  // Só o miolo: longe do centro a lente ampla estica a imagem.
+  const halfW = Math.min(w * 0.3, focal * MEASURED_AREA);
+  const halfH = Math.min(h * 0.38, focal * 0.6);
   const scores = new Float32Array(columns * rows);
   let best = 0;
   let total = 0;
@@ -62,10 +75,10 @@ export function measureShift(before: Gray, after: Gray, guess: { dx: number; dy:
     for (let i = 0; i < columns; i++) {
       const dx = cx + i - range.x;
       const dy = cy + j - range.y;
-      const x0 = Math.max(Math.round(w * 0.2), -dx);
-      const x1 = Math.min(Math.round(w * 0.8), w - dx);
-      const y0 = Math.max(Math.round(h * 0.12), -dy);
-      const y1 = Math.min(Math.round(h * 0.88), h - dy);
+      const x0 = Math.max(Math.round(w / 2 - halfW), -dx);
+      const x1 = Math.min(Math.round(w / 2 + halfW), w - dx);
+      const y0 = Math.max(Math.round(h / 2 - halfH), -dy);
+      const y1 = Math.min(Math.round(h / 2 + halfH), h - dy);
       // Compara sem o brilho médio: a câmera muda a exposição enquanto gira.
       let n = 0;
       let sum = 0;
@@ -96,14 +109,15 @@ export function measureShift(before: Gray, after: Gray, guess: { dx: number; dy:
   };
 }
 
-export interface Step extends Direction {
+export interface Step {
+  heading: number;
+  pitch: number;
   /** Deslocamento medido desde a fatia anterior, em pixels do quadro pequeno. */
   shift: { dx: number; dy: number } | null;
 }
 
-/** Junta sensor e imagem. `heading` já vem contínuo (sem voltar ao passar de 180°). */
-export function solve(steps: Step[], closing: { dx: number } | null): { focal: number; angles: Direction[]; closed: boolean } {
-  const guess = FOCAL_GUESS * GRAY_HEIGHT;
+/** Descobre a lente: quantos pixels do quadro pequeno a cena anda por radiano girado. */
+export function pixelsPerRadian(steps: Step[], focalGuess: number): number {
   let product = 0;
   let squares = 0;
   steps.forEach((s, i) => {
@@ -112,18 +126,23 @@ export function solve(steps: Step[], closing: { dx: number } | null): { focal: n
     product += s.shift.dx * d;
     squares += d * d;
   });
-  const measured = squares > 8 * STEP * STEP ? product / squares : guess;
-  const focal = Math.max(guess * 0.75, Math.min(guess * 1.5, measured));
+  const measured = squares > 5 * STEP * STEP ? product / squares : focalGuess * GRAY_HEIGHT * STRETCH;
+  return Math.max(0.3 * GRAY_HEIGHT, Math.min(1.4 * GRAY_HEIGHT, measured));
+}
 
-  const angles: Direction[] = [];
+/** Junta sensor e imagem. `heading` já vem contínuo (sem voltar ao passar de 180°). */
+export function solve(steps: Step[], closing: { dx: number } | null, focalGuess: number): { focal: number; angles: { heading: number; pitch: number }[]; closed: boolean } {
+  const perRadian = pixelsPerRadian(steps, focalGuess);
+
+  const angles: { heading: number; pitch: number }[] = [];
   steps.forEach((s, i) => {
     if (!i) return angles.push({ heading: 0, pitch: s.pitch });
     const last = angles[i - 1];
     const before = steps[i - 1];
     const follow = (previous: number, change: number, sensor: number) => previous + change + 0.08 * (sensor - previous - change);
     angles.push({
-      heading: follow(last.heading, s.shift ? s.shift.dx / focal : s.heading - before.heading, s.heading - steps[0].heading),
-      pitch: follow(last.pitch, s.shift ? -s.shift.dy / focal : s.pitch - before.pitch, s.pitch),
+      heading: follow(last.heading, s.shift ? s.shift.dx / perRadian : s.heading - before.heading, s.heading - steps[0].heading),
+      pitch: follow(last.pitch, s.shift ? -s.shift.dy / perRadian : s.pitch - before.pitch, s.pitch),
     });
   });
 
@@ -131,10 +150,10 @@ export function solve(steps: Step[], closing: { dx: number } | null): { focal: n
   const closed = Math.abs(end) > 354 * RAD;
   if (closed && closing) {
     // A última fatia mostra o mesmo lugar que a primeira: o que sobra é erro, dividido entre todas.
-    const scale = (Math.sign(end) * 2 * Math.PI + closing.dx / focal) / end;
-    if (Math.abs(scale - 1) < 0.04) angles.forEach((a) => (a.heading *= scale));
+    const scale = (Math.sign(end) * 2 * Math.PI + closing.dx / perRadian) / end;
+    if (Math.abs(scale - 1) < 0.025) angles.forEach((a) => (a.heading *= scale));
   }
-  return { focal, angles, closed };
+  return { focal: perRadian / STRETCH, angles, closed };
 }
 
 const canvasOf = (width: number, height: number) => {
@@ -146,42 +165,51 @@ const canvasOf = (width: number, height: number) => {
   return { canvas, ctx };
 };
 
-/**
- * Monta a foto final. A altura é sempre a de PHOTO_VERTICAL_FOV, para a
- * proporção da imagem dizer ao tour quantos graus ela cobre (buildPanoData).
- */
-export async function composeSweep(slices: HTMLCanvasElement[], steps: Step[], closing: { dx: number } | null): Promise<Blob> {
-  const solved = solve(steps, closing);
+/** Monta a foto final, já na projeção do tour, com a área coberta nos metadados. */
+export async function composeSweep(slices: HTMLCanvasElement[], steps: Step[], closing: { dx: number } | null, focalGuess: number): Promise<Blob> {
+  const solved = solve(steps, closing, focalGuess);
   const { closed } = solved;
-  const focal = (solved.focal * SLICE_HEIGHT) / GRAY_HEIGHT;
+  const sliceHeight = slices[0].height;
+  const focal = (solved.focal * sliceHeight) / GRAY_HEIGHT;
   let parts = solved.angles.map((a, i) => ({ ...a, slice: slices[i] })).sort((a, b) => a.heading - b.heading);
   const first = parts[0].heading;
   parts = parts.map((p) => ({ ...p, heading: p.heading - first }));
   if (closed) parts = parts.filter((p) => p.heading < 2 * Math.PI - STEP / 2);
   const span = closed ? 2 * Math.PI : parts.at(-1)!.heading;
-
   const scale = Math.min(focal, OUTPUT_WIDTH / span); // pixels por radiano
   const zoom = scale / focal;
   const width = Math.floor(scale * span);
-  const height = Math.floor((width * PHOTO_VERTICAL_FOV * RAD) / span);
 
-  // Faixa vertical: no horizonte se couber; senão, onde há imagem.
-  const half = (PHOTO_VERTICAL_FOV * RAD) / 2;
-  const reach = Math.atan(SLICE_HEIGHT / 2 / focal);
-  const low = Math.max(...parts.map((p) => p.pitch)) - reach + half;
-  const high = Math.min(...parts.map((p) => p.pitch)) + reach - half;
-  const center = low <= high ? Math.max(low, Math.min(high, 0)) : (low + high) / 2;
-  const top = scale * Math.tan(center + half);
-  const strip = canvasOf(width, top - scale * Math.tan(center - half));
+  // Até onde quase todas as fatias têm imagem; nas poucas que faltar, repete a borda.
+  const pitches = parts.map((p) => p.pitch).sort((a, b) => a - b);
+  const reach = Math.atan(sliceHeight / 2 / focal);
+  const top = Math.min(MAX_REACH, pitches[Math.floor(pitches.length * 0.08)] + reach);
+  const bottom = Math.max(-MAX_REACH, pitches[Math.ceil(pitches.length * 0.92) - 1] - reach);
+  const height = Math.floor((top - bottom) * scale);
+  const final = canvasOf(width, height);
+  const BAND = 24; // linhas por faixa: dentro dela a curva da projeção é desprezível
 
-  const paint = (part: (typeof parts)[number], turns: number, bothSides: boolean) => {
-    const w = part.slice.width;
-    const soft = canvasOf(w, SLICE_HEIGHT);
-    soft.ctx.drawImage(part.slice, 0, 0);
-    // Emenda suave sobre a fatia que já está desenhada à esquerda.
-    const fade = soft.ctx.createLinearGradient(0, 0, w, 0);
-    // Largura fixa: cabe na metade da vizinha mesmo quando esta fatia é mais larga.
-    const ramp = Math.min(0.48, (STEP * focal * 0.9) / w);
+  const paint = (part: (typeof parts)[number], turns: number[], bothSides: boolean) => {
+    const natural = Math.max(2, Math.round(part.slice.width * zoom));
+    // Quanto esta fatia cobre da anterior. Se um quadro atrasou e faltou imagem, alarga.
+    const previous = parts[parts.indexOf(part) - 1];
+    const overlap = previous ? (previous.slice.width * zoom + natural) / 2 - (part.heading - previous.heading) * scale : natural;
+    const w = overlap < 8 ? Math.round(natural + 2 * (8 - overlap)) : natural;
+    const { canvas: soft, ctx } = canvasOf(w, height);
+    ctx.imageSmoothingQuality = 'high';
+    const row = (y: number) => {
+      const angle = Math.max(-1.4, Math.min(1.4, top - y / scale - part.pitch));
+      return Math.max(0, Math.min(sliceHeight - 1, sliceHeight / 2 - focal * Math.tan(angle)));
+    };
+    for (let y = 0; y < height; y += BAND) {
+      const end = Math.min(height, y + BAND);
+      const from = row(y);
+      ctx.drawImage(part.slice, 0, from, part.slice.width, Math.max(1, row(end) - from), 0, y, w, end - y);
+    }
+    // Emenda suave sobre a fatia da esquerda. Largura fixa: cabe na metade da
+    // vizinha mesmo quando esta fatia é mais larga.
+    const ramp = Math.min(0.48, Math.min(STEP * scale * 0.9, Math.max(overlap, 8) - 2) / w);
+    const fade = ctx.createLinearGradient(0, 0, w, 0);
     fade.addColorStop(0.01, 'transparent');
     fade.addColorStop(ramp, '#000');
     if (bothSides) {
@@ -189,30 +217,24 @@ export async function composeSweep(slices: HTMLCanvasElement[], steps: Step[], c
       fade.addColorStop(0.99, 'transparent');
     }
     if (part !== parts[0] || bothSides) {
-      soft.ctx.globalCompositeOperation = 'destination-in';
-      soft.ctx.fillStyle = fade;
-      soft.ctx.fillRect(0, 0, w, SLICE_HEIGHT);
+      ctx.globalCompositeOperation = 'destination-in';
+      ctx.fillStyle = fade;
+      ctx.fillRect(0, 0, w, height);
     }
-    const x = part.heading * scale + (closed ? width / 2 : 0) + turns * width - (w * zoom) / 2;
-    const y = top - scale * Math.tan(part.pitch) - (SLICE_HEIGHT * zoom) / 2;
-    const bottom = y + SLICE_HEIGHT * zoom;
-    // Onde a inclinação deixou falta, repete a borda em vez de deixar um vazio.
-    if (y > 0) strip.ctx.drawImage(soft.canvas, 0, 1, w, 1, x, 0, w * zoom, y + 1);
-    if (bottom < strip.canvas.height) strip.ctx.drawImage(soft.canvas, 0, SLICE_HEIGHT - 2, w, 1, x, bottom - 1, w * zoom, strip.canvas.height - bottom + 1);
-    strip.ctx.drawImage(soft.canvas, x, y, w * zoom, SLICE_HEIGHT * zoom);
+    for (const turn of turns) final.ctx.drawImage(soft, part.heading * scale + (closed ? width / 2 : 0) + turn * width - w / 2, 0);
   };
+  const turns = closed ? [-1, 0, 1] : [0];
   for (const [i, part] of parts.entries()) {
-    for (const turns of closed ? [-1, 0, 1] : [0]) paint(part, turns, false);
-    if (i % 20 === 19) await new Promise((r) => setTimeout(r)); // deixa a tela respirar
+    paint(part, turns, false);
+    if (i % 12 === 11) await new Promise((r) => setTimeout(r)); // deixa a tela respirar
   }
-  if (closed) for (const turns of [-1, 0, 1]) paint(parts[0], turns, true);
+  if (closed) paint(parts[0], turns, true);
 
-  // Do cilindro para a esfera do tour: linhas igualmente espaçadas em graus.
-  const final = canvasOf(width, height);
-  for (let row = 0; row < height; row++) {
-    const at = (r: number) => top - scale * Math.tan(center + half - (r / height) * 2 * half);
-    const from = Math.max(0, Math.min(strip.canvas.height - 1, at(row)));
-    final.ctx.drawImage(strip.canvas, 0, from, width, Math.max(1, Math.min(at(row + 1), strip.canvas.height) - from), 0, row, width, 1);
-  }
-  return canvasToJpeg(final.canvas, 0.93);
+  const fullHeight = Math.max(height, Math.round(((closed ? width : (width * 2 * Math.PI) / span)) / 2));
+  const fullWidth = closed ? width : fullHeight * 2;
+  return writePano(await canvasToJpeg(final.canvas, 0.93), {
+    fullWidth, fullHeight, croppedWidth: width, croppedHeight: height,
+    croppedX: Math.round((fullWidth - width) / 2),
+    croppedY: Math.max(0, Math.min(fullHeight - height, Math.round((Math.PI / 2 - top) * scale))),
+  });
 }

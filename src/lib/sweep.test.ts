@@ -23,6 +23,14 @@ describe('direção da câmera', () => {
   });
 });
 
+describe('celular tombado', () => {
+  it('direita é positivo', () => {
+    // Em pé e tombado: beta perto de 90 e gamma pequeno não bastam; confere pela gravidade.
+    expect(cameraDirection(0, 80, 90).roll / RAD).toBeCloseTo(10, 0);
+    expect(cameraDirection(0, 90, 0).roll).toBeCloseTo(0);
+  });
+});
+
 describe('comparação de quadros', () => {
   const scene = (x: number, y: number) => 128 + 50 * Math.sin(x / 7) * Math.cos(y / 11) + 40 * Math.sin((x + y) / 17);
   const picture = (ox: number, oy: number, light = 0, f = scene): Gray => {
@@ -32,12 +40,12 @@ describe('comparação de quadros', () => {
     return { width, height: GRAY_HEIGHT, data };
   };
   it('acha o deslocamento, mesmo com outra luz', () => {
-    const shift = measureShift(picture(0, 0), picture(7.4, -1.3, 20), { dx: 6, dy: 0 }, { x: 8, y: 4 })!;
+    const shift = measureShift(picture(0, 0), picture(7.4, -1.3, 20), 157, { dx: 6, dy: 0 }, { x: 8, y: 4 })!;
     expect(shift.dx).toBeCloseTo(7.4, 0);
     expect(shift.dy).toBeCloseTo(-1.3, 0);
   });
   it('parede lisa não engana', () => {
-    expect(measureShift(picture(0, 0, 0, () => 200), picture(5, 0, 0, () => 200), { dx: 5, dy: 0 }, { x: 8, y: 4 })).toBeNull();
+    expect(measureShift(picture(0, 0, 0, () => 200), picture(5, 0, 0, () => 200), 157, { dx: 5, dy: 0 }, { x: 8, y: 4 })).toBeNull();
   });
 });
 
@@ -49,7 +57,7 @@ describe('volta completa', () => {
     for (const dir of [1, -1]) {
       const steps = sweep(guess * 1.12, 0.015, dir);
       // A última está 2,5° além da volta: o quadro mostra a cena deslocada disso.
-      const { focal, angles, closed } = solve(steps, { dx: dir * 2.5 * RAD * guess * 1.12 });
+      const { focal, angles, closed } = solve(steps, { dx: dir * 2.5 * RAD * guess * 1.12 }, FOCAL_GUESS);
       expect(closed).toBe(true);
       expect(focal / guess).toBeCloseTo(1.1, 1);
       expect(angles.at(-1)!.heading / RAD).toBeCloseTo(dir * 362.5, 0);
@@ -57,6 +65,6 @@ describe('volta completa', () => {
     }
   });
   it('meia volta não fecha', () => {
-    expect(solve(sweep(guess, 0).slice(0, 70), null).closed).toBe(false);
+    expect(solve(sweep(guess, 0).slice(0, 70), null, FOCAL_GUESS).closed).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 import type { PreparedPhoto } from '../types';
+import { readPano, validArea, writePano } from './gpano';
 
 const QUALITY = 0.82;
 const MAX_WIDTH = 5760;
@@ -48,7 +49,10 @@ export async function preparePhoto(file: Blob): Promise<PreparedPhoto> {
   try {
     const { width: w, height: h } = bitmap;
     const size = fitSize(w, h);
-    const panorama = await canvasToJpeg(draw(bitmap, size));
+    let panorama = await canvasToJpeg(draw(bitmap, size));
+    // O canvas descarta os metadados: a área coberta volta para a foto comprimida.
+    const area = await readPano(file).catch(() => null);
+    if (validArea(area, w, h)) panorama = writePano(panorama, area);
 
     // Miniatura: recorte central na proporção 3:2.
     const ratio = THUMB.width / THUMB.height;

@@ -17,9 +17,10 @@ export function RoomCameraModal({ onPhoto, onClose }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const nativeRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
-  const { videoRef, status, error, facing, canSwitch, capture, switchCamera, retry } = useCameraCapture(true);
   const [mode, setMode] = useState<Mode>(startMode);
-  const sweep = useSweep(videoRef, onPhoto);
+  const [wantsWide, setWantsWide] = useState(true);
+  const { videoRef, status, error, facing, hasWide, isWide, canSwitch, capture, switchCamera, retry } = useCameraCapture(true, wantsWide && mode === 'sweep');
+  const sweep = useSweep(videoRef, onPhoto, isWide);
   const sweeping = sweep.state !== 'idle';
   const [capturing, setCapturing] = useState(false);
   const [captureError, setCaptureError] = useState('');
@@ -156,6 +157,13 @@ export function RoomCameraModal({ onPhoto, onClose }: Props) {
             >
               <Camera className="size-7" aria-hidden />
             </button>}
+            {mode === 'sweep' && hasWide && !sweeping && (
+              <div role="group" aria-label="Lente" className="mx-auto flex rounded-full bg-white/12 p-1">
+                {([[true, '0,5x'], [false, '1x']] as const).map(([wide, label]) => (
+                  <button key={label} type="button" aria-pressed={wantsWide === wide} onClick={() => setWantsWide(wide)} className="min-h-11 min-w-11 rounded-full text-sm font-semibold aria-pressed:bg-white aria-pressed:text-noite">{label}</button>
+                ))}
+              </div>
+            )}
             {canSwitch && mode === 'photo' && (
               <button type="button" className="mx-auto grid size-12 place-items-center rounded-full bg-white/15" onClick={switchCamera} aria-label="Trocar câmera">
                 <SwitchCamera className="size-6" aria-hidden />
@@ -175,7 +183,7 @@ export function RoomCameraModal({ onPhoto, onClose }: Props) {
               ? 'Mostra só a parte do cômodo à sua frente.'
               : sweep.state === 'running'
                 ? 'Ao completar a volta, a foto fica pronta sozinha. Dá para parar antes, a partir de 60°.'
-                : 'Fique no meio do cômodo com o celular em pé, toque no botão e gire o corpo devagar.'}
+                : `Fique no meio do cômodo com o celular em pé, toque no botão e gire o corpo devagar.${hasWide ? ' A lente 0,5x mostra mais chão e teto.' : ''}`}
           </p>
           <input ref={nativeRef} type="file" accept="image/*" capture="environment" hidden onChange={pick} />
           <input ref={galleryRef} type="file" accept="image/*" hidden onChange={pick} />

@@ -3,7 +3,7 @@ import { floorName } from './floors';
 import { fitSize, looksEquirectangular } from './image';
 import { layoutFloor } from './minimap';
 import type { Hotspot } from '../types';
-import { arrivalView, buildPanoData, FILL, maxFovFor, MIN_FOV } from './panorama';
+import { arrivalView, buildPanoData, filledHeight, maxFovFor, MIN_FOV } from './panorama';
 
 describe('foto', () => {
   it('reduz sem passar dos limites nem ampliar', () => {
@@ -32,7 +32,7 @@ describe('panorama', () => {
       for (const aspect of [0.5, 1, 1.9]) {
         const fov = maxFovFor(p, aspect);
         expect(fov).toBeGreaterThan(MIN_FOV);
-        expect(fov).toBeLessThan(vertical * FILL); // com folga: igual trava o giro automático
+        expect(fov).toBeLessThan(filledHeight(vertical)); // com folga: igual trava o giro automático
       }
       expect(p.croppedX + w).toBeLessThanOrEqual(p.fullWidth);
       expect(p.croppedY + h).toBeLessThanOrEqual(p.fullHeight!);

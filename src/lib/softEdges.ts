@@ -1,5 +1,5 @@
 import { EquirectangularAdapter, type PanoData, type TextureData } from '@photo-sphere-viewer/core';
-import { FILL } from './panorama';
+import { filledHeight } from './panorama';
 
 const COLUMNS = 48;
 const ROWS = 4;
@@ -53,7 +53,8 @@ export class SoftEdgesAdapter extends EquirectangularAdapter {
   override async loadTexture(...args: Parameters<EquirectangularAdapter['loadTexture']>): ReturnType<EquirectangularAdapter['loadTexture']> {
     const loaded = await super.loadTexture(...args);
     const pano = loaded.panoData as PanoData & Required<Pick<PanoData, 'fullWidth' | 'fullHeight' | 'croppedWidth' | 'croppedHeight' | 'croppedX' | 'croppedY'>>;
-    const extra = Math.floor(Math.min((pano.croppedHeight * (FILL - 1)) / 2, pano.croppedY, pano.fullHeight - pano.croppedY - pano.croppedHeight));
+    const photo = (pano.croppedHeight / pano.fullHeight) * 180;
+    const extra = Math.floor(Math.min(((filledHeight(photo) - photo) / 360) * pano.fullHeight, pano.croppedY, pano.fullHeight - pano.croppedY - pano.croppedHeight));
     if (extra < 2) return loaded;
 
     // A biblioteca pode ter reduzido a imagem ao limite da placa de vídeo.

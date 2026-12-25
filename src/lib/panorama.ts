@@ -2,7 +2,7 @@ import type { PanoData } from '@photo-sphere-viewer/core';
 import type { Hotspot, Room, SpherePoint } from '../types';
 
 /** Altura, em graus, que uma foto comum de celular cobre. */
-export const PHOTO_VERTICAL_FOV = 55;
+const PHOTO_VERTICAL_FOV = 55;
 
 /**
  * Diz ao viewer que pedaço da esfera a foto ocupa.
@@ -28,8 +28,11 @@ export function buildPanoData(width: number, height: number, isEquirectangular: 
 
 export const MIN_FOV = 25;
 
-/** Quanto a altura da foto cresce com a continuação desfocada (softEdges.ts). */
-export const FILL = 1.6;
+/**
+ * Altura, em graus, depois da continuação desfocada (softEdges.ts). Só completa
+ * o que falta para uma visão confortável: foto alta não ganha nada.
+ */
+export const filledHeight = (photo: number) => Math.max(photo, Math.min(photo * 1.6, 88));
 
 /**
  * Abertura máxima da visão, em graus na vertical. `aspect` é largura / altura da
@@ -38,10 +41,16 @@ export const FILL = 1.6;
  */
 export function maxFovFor(pano: PanoData, aspect: number): number {
   const photo = (pano.croppedHeight! / pano.fullHeight!) * 180;
-  const wide = Math.min(180, photo * FILL) * 0.9;
+  const wide = filledHeight(photo) * 0.9;
   const across = (pano.croppedWidth! / pano.fullWidth!) * 360;
   const fits = across >= 170 ? 180 : (2 * Math.atan(Math.tan((across * Math.PI) / 360) / aspect) * 180) / Math.PI;
   return Math.max(MIN_FOV + 1, Math.min(90, Math.max(photo * 0.9, Math.min(wide, fits * 0.95))));
+}
+
+/** Abertura ao entrar: quase só a foto, com a continuação escondida atrás dos botões. */
+export function startFov(pano: PanoData, aspect: number): number {
+  const photo = (pano.croppedHeight! / pano.fullHeight!) * 180;
+  return Math.min(maxFovFor(pano, aspect), photo >= 170 ? 77 : photo * 1.15);
 }
 
 /**

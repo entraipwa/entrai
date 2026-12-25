@@ -1,12 +1,13 @@
 import '@photo-sphere-viewer/core/index.css';
 import '@photo-sphere-viewer/markers-plugin/index.css';
-import { Viewer, type PanoData } from '@photo-sphere-viewer/core';
+import { Viewer, type PanoData, type PanoramaOptions } from '@photo-sphere-viewer/core';
 import { AutorotatePlugin } from '@photo-sphere-viewer/autorotate-plugin';
 import { GyroscopePlugin } from '@photo-sphere-viewer/gyroscope-plugin';
 import { MarkersPlugin, type MarkerConfig } from '@photo-sphere-viewer/markers-plugin';
 import { VisibleRangePlugin } from '@photo-sphere-viewer/visible-range-plugin';
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
-import { arrivalView, buildPanoData, maxFovFor, MIN_FOV } from '../lib/panorama';
+import { validArea, type PanoArea } from '../lib/gpano';
+import { arrivalView, buildPanoData, maxFovFor, MIN_FOV, startFov } from '../lib/panorama';
 import { SoftEdgesAdapter } from '../lib/softEdges';
 import type { Hotspot, SpherePoint, TourInfoPoint, TourRoom } from '../types';
 
@@ -77,6 +78,8 @@ function markerElement(icon: string, className: string, name: string, descriptio
   return button;
 }
 
+const pick = ({ fullWidth, fullHeight, croppedWidth, croppedHeight, croppedX, croppedY }: PanoArea): PanoArea => ({ fullWidth, fullHeight, croppedWidth, croppedHeight, croppedX, croppedY });
+
 /** Ajusta a abertura máxima à foto e ao formato da tela. */
 function limitFov(viewer: Viewer, pano: PanoData | null) {
   const { width, height } = viewer.getSize();
@@ -134,7 +137,7 @@ export function TourViewer(props: Props) {
   useEffect(() => {
     const viewer = new Viewer({
       container: containerRef.current!,
-      adapter: [SoftEdgesAdapter, { useXmpData: false }], // withConfig devolveria a classe original
+      adapter: [SoftEdgesAdapter, { useXmpData: true }], // withConfig devolveria a classe original
       navbar: false,
       defaultZoomLvl: 20,
       minFov: MIN_FOV,
@@ -182,7 +185,7 @@ export function TourViewer(props: Props) {
     const previous = loadedRef.current;
     const samePlace = shownRef.current === room.id;
     const view = samePlace ? viewer.getPosition() : (live.current.focus ?? arrivalView(room, previous, usedDoorRef.current, hotspots));
-    const zoom = samePlace ? viewer.getZoomLevel() : room.is_equirectangular ? 20 : 0;
+    const fov = samePlace ? viewer.state.vFov : null;
     usedDoorRef.current = null;
 
     viewer.getPlugin<MarkersPlugin>(MarkersPlugin).clearMarkers();
@@ -194,19 +197,23 @@ export function TourViewer(props: Props) {
       if (!room.panoramaSrc) throw new Error('Foto sem link');
       let shownPano: PanoData | null = null;
       const range = viewer.getPlugin<VisibleRangePlugin>(VisibleRangePlugin);
-      const shown = await viewer.setPanorama(room.panoramaSrc, {
-        panoData: (image) => {
-          shownPano = buildPanoData(image.width, image.height, room.is_equirectangular);
+      const options: PanoramaOptions = {
+        panoData: (image, xmp) => {
+          shownPano = validArea(xmp, image.width, image.height) ? { isEquirectangular: true, ...pick(xmp) } : buildPanoData(image.width, image.height, room.is_equirectangular);
+          // O zoom é relativo à abertura máxima, que depende desta foto.
+          if (viewer.state.ready) limitFov(viewer, shownPano);
+          const box = containerRef.current!;
+          options.zoom = viewer.dataHelper.fovToZoomLevel(fov ?? startFov(shownPano, box.clientWidth / box.clientHeight));
           // Sem usePanoData: na troca com esmaecer, o plugin leria os limites da foto anterior.
           range.setHorizontalRange(null as never);
           range.setVerticalRange(null as never);
           return shownPano;
         },
         position: view,
-        zoom,
         transition: previous && !reducedMotion() ? { effect: 'fade', rotation: false, speed: 500 } : false,
         showLoader: true,
-      });
+      };
+      const shown = await viewer.setPanorama(room.panoramaSrc, options);
       if (cancelled || shown === false) return;
       panoRef.current = shownPano ?? panoRef.current;
       limitFov(viewer, panoRef.current);
