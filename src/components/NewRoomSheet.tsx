@@ -3,7 +3,10 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { usePreparedPhoto } from '../hooks/usePreparedPhoto';
 import { createRoom, errorMessage, isNetworkError, suggestRoom } from '../lib/api';
 import { toSmallBase64 } from '../lib/image';
+import { readPano } from '../lib/gpano';
+import { pathArrows } from '../lib/panorama';
 import { enqueue } from '../lib/queue';
+import type { SpherePoint } from '../types';
 import { ErrorText } from './Feedback';
 import { PhotoPreview } from './PhotoPreview';
 import { parseTags, RoomFields, type RoomDraft } from './RoomFields';
@@ -17,14 +20,17 @@ interface Props {
   photo: Blob;
   defaultFloor: number;
   sortOrder: number;
-  onSaved: (roomId: string) => Promise<void>;
+  /** Próximo ponto de um caminho, a partir de um lugar tocado na foto anterior. */
+  path?: { from: string; fromPending: boolean; point: SpherePoint; name: string };
+  /** `knowsWayBack`: falso quando falta marcar na foto o caminho de volta. */
+  onSaved: (roomId: string, knowsWayBack: boolean) => Promise<void>;
   onRetake: () => void;
   onClose: () => void;
 }
 
-export function NewRoomSheet({ userId, houseId, housePending, photo, defaultFloor, sortOrder, onSaved, onRetake, onClose }: Props) {
+export function NewRoomSheet({ userId, houseId, housePending, photo, defaultFloor, sortOrder, path, onSaved, onRetake, onClose }: Props) {
   const { prepared, preview, error: photoError } = usePreparedPhoto(photo);
-  const [draft, setDraft] = useState<RoomDraft>({ name: '', floor: defaultFloor, tags: '', isEquirectangular: false });
+  const [draft, setDraft] = useState<RoomDraft>({ name: path?.name ?? '', floor: defaultFloor, tags: '', isEquirectangular: false });
   const [busy, setBusy] = useState<'' | 'ai' | 'saving'>('');
   const [error, setError] = useState('');
 
@@ -53,12 +59,16 @@ export function NewRoomSheet({ userId, houseId, housePending, photo, defaultFloo
     try {
       const id = crypto.randomUUID();
       const createdAt = Date.now();
+      const area = await readPano(prepared.panorama).catch(() => null);
+      const wholeTurn = draft.isEquirectangular || (area !== null && area.croppedWidth === area.fullWidth);
       const room = {
         houseId, sortOrder, photo: prepared,
         name: draft.name, floor: draft.floor, tags: parseTags(draft.tags), isEquirectangular: draft.isEquirectangular,
+        arrows: path && pathArrows(path.from, id, path.point, wholeTurn),
       };
       const saveForLater = () => enqueue({ kind: 'room', id, userId, createdAt, room });
-      if (housePending) await saveForLater();
+      // As setas precisam do ponto anterior no servidor: se ele está na fila, este vai atrás.
+      if (housePending || path?.fromPending) await saveForLater();
       else {
         try {
           await createRoom(id, room, createdAt);
@@ -67,7 +77,7 @@ export function NewRoomSheet({ userId, houseId, housePending, photo, defaultFloo
           await saveForLater();
         }
       }
-      await onSaved(id);
+      await onSaved(id, wholeTurn);
     } catch (err) {
       setError(errorMessage(err));
       setBusy('');
@@ -75,7 +85,7 @@ export function NewRoomSheet({ userId, houseId, housePending, photo, defaultFloo
   }
 
   return (
-    <Sheet title="Novo cômodo" onClose={onClose} busy={busy === 'saving'}>
+    <Sheet title={path ? 'Próximo ponto do caminho' : 'Novo cômodo'} onClose={onClose} busy={busy === 'saving'}>
       <form className="space-y-4" onSubmit={save}>
         <PhotoPreview src={preview} failed={photoError !== ''} />
         <div className="grid grid-cols-2 gap-2">
@@ -87,7 +97,7 @@ export function NewRoomSheet({ userId, houseId, housePending, photo, defaultFloo
         <RoomFields draft={draft} onChange={setDraft} />
         <ErrorText>{error || photoError}</ErrorText>
         <button type="submit" className="btn-luz w-full" disabled={!prepared || busy !== ''}>
-          {busy === 'saving' ? 'Enviando a foto…' : 'Salvar cômodo'}
+          {busy === 'saving' ? 'Enviando a foto…' : path ? 'Salvar e criar as setas' : 'Salvar cômodo'}
         </button>
       </form>
     </Sheet>

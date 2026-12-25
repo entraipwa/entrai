@@ -3,7 +3,7 @@ import { floorName } from './floors';
 import { fitSize, looksEquirectangular } from './image';
 import { layoutFloor } from './minimap';
 import type { Hotspot } from '../types';
-import { arrivalView, buildPanoData, filledHeight, maxFovFor, MIN_FOV } from './panorama';
+import { arrivalView, buildPanoData, filledHeight, maxFovFor, MIN_FOV, nextName, pathArrows } from './panorama';
 
 describe('foto', () => {
   it('reduz sem passar dos limites nem ampliar', () => {
@@ -44,7 +44,7 @@ describe('panorama', () => {
     expect(maxFovFor(buildPanoData(3000, 4000, false), 1.9)).toBeCloseTo(49.5, 0);
   });
   const door = (id: string, from: string, to: string, yaw: number, arrival: number | null = null): Hotspot =>
-    ({ id, from_room_id: from, to_room_id: to, yaw, pitch: 0, label: '', arrival_yaw: arrival, arrival_pitch: arrival });
+    ({ id, from_room_id: from, to_room_id: to, yaw, pitch: 0, label: '', kind: 'door', arrival_yaw: arrival, arrival_pitch: arrival });
   const b = { id: 'b', is_equirectangular: true };
   it('sem portas, olha para o centro', () => {
     expect(arrivalView(b, null, null, [])).toEqual({ yaw: 0, pitch: 0 });
@@ -53,6 +53,25 @@ describe('panorama', () => {
     const doors = [door('1', 'a', 'b', 2), door('2', 'b', 'a', 1)];
     expect(arrivalView(b, 'a', '1', doors).yaw).toBeCloseTo(1 + Math.PI);
     expect(arrivalView({ ...b, is_equirectangular: false }, 'a', '1', doors).yaw).toBe(0);
+  });
+  it('pela seta, segue olhando para o mesmo lado, na ida e na volta', () => {
+    const arrows = [{ ...door('1', 'a', 'b', 0.4), kind: 'walk' as const }, { ...door('2', 'b', 'a', Math.PI), kind: 'walk' as const }];
+    // Olhava 0,2 à direita da seta: continua 0,2 à direita do sentido do caminho.
+    const there = arrivalView(b, 'a', '1', arrows, { yaw: 0.6, pitch: -0.1 });
+    expect(there.yaw % (2 * Math.PI)).toBeCloseTo(0.2);
+    expect(there.pitch).toBe(-0.1);
+    const back = arrivalView({ id: 'a', is_equirectangular: true }, 'b', '2', arrows, there);
+    expect(back.yaw).toBeCloseTo(0.6);
+  });
+  it('cria as setas de ida e volta no chão', () => {
+    const [go, back] = pathArrows('a', 'b', { yaw: 1, pitch: 0.3 }, true);
+    expect(go).toMatchObject({ from_room_id: 'a', to_room_id: 'b', yaw: 1, pitch: -0.14, kind: 'walk' });
+    expect(back).toMatchObject({ from_room_id: 'b', to_room_id: 'a', yaw: Math.PI });
+    expect(pathArrows('a', 'b', { yaw: 1, pitch: -0.4 }, false)).toHaveLength(1);
+  });
+  it('numera os pontos do caminho', () => {
+    expect(nextName('Corredor', ['Corredor'])).toBe('Corredor 2');
+    expect(nextName('Corredor 2', ['Corredor', 'Corredor 2', 'Corredor 3'])).toBe('Corredor 4');
   });
   it('a vista definida vale mais, e a da porta usada vale mais ainda', () => {
     const doors = [door('1', 'a', 'b', 2, 0.5), door('2', 'b', 'a', 1), door('3', 'a', 'b', 3, 0.7)];

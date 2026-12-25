@@ -51,6 +51,10 @@ interface Props {
 const DOOR =
   '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 4h3a2 2 0 0 1 2 2v14M2 20h3M13 20h9M10 12v.01M13 4.56v16.16a1 1 0 0 1-1.24.97L5 20V5.56a2 2 0 0 1 1.52-1.94l4-1A2 2 0 0 1 13 4.56Z"/></svg>';
 
+/** Seta deitada no chão, apontando para longe de quem olha. */
+const ARROW =
+  '<svg width="84" height="84" viewBox="0 0 84 84" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 46 42 18l28 28M14 70l28-28 28 28" stroke="#111c3a" stroke-opacity=".55" stroke-width="17"/><path d="M14 46 42 18l28 28M14 70l28-28 28 28" stroke="currentColor" stroke-width="10"/></svg>';
+
 const INFO =
   '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 11v6M12 7v.01"/></svg>';
 
@@ -90,7 +94,7 @@ function limitFov(viewer: Viewer, pano: PanoData | null) {
 }
 
 export function TourViewer(props: Props) {
-  const { ref, room, rooms, hotspots, infoPoints, bare, editing, playing, onRefresh } = props;
+  const { ref, room, rooms, hotspots, infoPoints, bare, editing, markersLocked, playing, onRefresh } = props;
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Viewer | null>(null);
   const loadedRef = useRef<string | null>(null);
@@ -101,6 +105,8 @@ export function TourViewer(props: Props) {
   const panoRef = useRef<PanoData | null>(null);
   /** Porta usada na última troca de cômodo. */
   const usedDoorRef = useRef<string | null>(null);
+  /** Abertura antes do avanço da seta, para chegar com a mesma. */
+  const fovRef = useRef<number | null>(null);
   const [loadedId, setLoadedId] = useState<string | null>(null);
   /** Até a primeira foto abrir, mostra a miniatura no lugar da tela vazia. */
   const [opened, setOpened] = useState(false);
@@ -124,13 +130,15 @@ export function TourViewer(props: Props) {
       live.current.onNavigate(hotspot.to_room_id);
     };
     if (reducedMotion()) return leave();
-    // Aproxima da porta e só então troca de cômodo.
+    // Aproxima da porta e só então troca de cômodo. Pela seta, anda sem virar o olhar.
     leavingRef.current = true;
     const go = () => {
       leavingRef.current = false;
       if (viewerRef.current === viewer && live.current.room.id === room.id) leave();
     };
-    viewer.animate({ yaw: hotspot.yaw, pitch: hotspot.pitch, zoom: Math.min(100, viewer.getZoomLevel() + 25), speed: 220 }).then(go);
+    const walking = hotspot.kind === 'walk';
+    if (walking) fovRef.current = viewer.state.vFov;
+    viewer.animate({ ...(walking ? viewer.getPosition() : { yaw: hotspot.yaw, pitch: hotspot.pitch }), zoom: Math.min(100, viewer.getZoomLevel() + 25), speed: 220 }).then(go);
   }
   const activateRef = useRef(activate);
   activateRef.current = activate;
@@ -186,8 +194,9 @@ export function TourViewer(props: Props) {
     const { room, hotspots } = live.current;
     const previous = loadedRef.current;
     const samePlace = shownRef.current === room.id;
-    const view = samePlace ? viewer.getPosition() : (live.current.focus ?? arrivalView(room, previous, usedDoorRef.current, hotspots));
-    const fov = samePlace ? viewer.state.vFov : null;
+    const view = samePlace ? viewer.getPosition() : (live.current.focus ?? arrivalView(room, previous, usedDoorRef.current, hotspots, previous ? viewer.getPosition() : null));
+    const fov = samePlace ? viewer.state.vFov : fovRef.current;
+    fovRef.current = null;
     usedDoorRef.current = null;
 
     viewer.getPlugin<MarkersPlugin>(MarkersPlugin).clearMarkers();
@@ -251,10 +260,10 @@ export function TourViewer(props: Props) {
         id: h.id,
         position: { yaw: h.yaw, pitch: h.pitch },
         element: markerElement(
-          DOOR,
-          editing ? 'passagem-editavel' : '',
+          h.kind === 'walk' ? ARROW : DOOR,
+          `${h.kind === 'walk' ? 'passagem-seta' : ''} ${editing ? 'passagem-editavel' : ''}`,
           h.label || names.get(h.to_room_id)!,
-          `${editing ? 'Editar passagem para' : 'Ir para'} ${h.label || names.get(h.to_room_id)}`,
+          `${editing ? (h.kind === 'walk' ? 'Editar seta para' : 'Editar passagem para') : h.kind === 'walk' ? 'Seguir para' : 'Ir para'} ${h.label || names.get(h.to_room_id)}`,
           () => activateRef.current(h.id),
         ),
         anchor: 'center center',
@@ -324,7 +333,7 @@ export function TourViewer(props: Props) {
 
   return (
     <div className="absolute inset-0">
-      <div ref={containerRef} className={`size-full ${editing ? 'cursor-crosshair' : ''}`} />
+      <div ref={containerRef} className={`size-full ${editing ? 'cursor-crosshair' : ''} ${markersLocked ? 'marcadores-presos' : ''}`} />
       {!opened && !failed && room.thumbnailSrc && <img src={room.thumbnailSrc} alt="" aria-hidden crossOrigin="anonymous" className="pointer-events-none absolute inset-0 size-full scale-105 object-cover blur-[3px]" />}
       {failed && (
         <div role="alert" className="absolute inset-0 z-10 grid place-items-center bg-noite/90 p-6 text-center text-white">

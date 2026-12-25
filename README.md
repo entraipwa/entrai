@@ -18,7 +18,7 @@ O botão de tocar inicia o passeio automático: gira devagar, fica 12 segundos e
 
 ## Fotografar
 
-Na câmera do app, **360°** faz a volta e depois as fotos do teto e do chão, guiadas por bolinhas, com a logo na base (`lib/sphere.ts`; só em aparelhos que liberam a lente 0,5x). A quantidade de fotos depende da lente medida, e a lente ampla é achada comparando as imagens das câmeras (`lib/lens.ts`). **Panorâmica** monta a foto enquanto você gira o corpo com o celular em pé: até 360° de volta, com a lente 0,5x quando o navegador a libera (mais chão e teto), usando o sensor de movimento e a comparação entre quadros (`lib/sweep.ts`). **Foto comum** e **Galeria** continuam disponíveis; fotos de câmeras 360° entram pela Galeria.
+Na câmera do app, **360°** faz a volta e depois as fotos do teto e do chão, guiadas por bolinhas, com a logo na base (`lib/sphere.ts`; só em aparelhos que liberam a lente 0,5x). A quantidade de fotos depende da lente medida, e a lente ampla é achada comparando as imagens das câmeras (`lib/lens.ts`). Para corredores e ambientes grandes, **Mais opções > Continuar o caminho** liga várias fotos com setas no chão: toque onde vai ficar, ande até lá e fotografe olhando para a frente. **Panorâmica** monta a foto enquanto você gira o corpo com o celular em pé: até 360° de volta, com a lente 0,5x quando o navegador a libera (mais chão e teto), usando o sensor de movimento e a comparação entre quadros (`lib/sweep.ts`). **Foto comum** e **Galeria** continuam disponíveis; fotos de câmeras 360° entram pela Galeria.
 
 ## Vender ou alugar
 
@@ -57,7 +57,7 @@ src/
   components/   TourViewer (360°, passagens, informações), RoomCameraModal, MiniMap, FloorPlanView, janelas
   hooks/        useCameraCapture, useAuth, useTour, useQueue
   pages/        login, imóveis, imóvel, tour público
-  lib/          supabase.ts, api.ts, foto, panorama, mapa, modo offline, fila de envio (queue.ts), nome e logo (brand.ts)
+  lib/          supabase.ts, api.ts, foto, panorama, mapa, modo offline, fila de envio (queue.ts), atualização automática (update.ts), nome e logo (brand.ts)
   types/
 ```
 

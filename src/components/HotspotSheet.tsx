@@ -1,4 +1,4 @@
-import { Eye, Move } from 'lucide-react';
+import { ChevronsUp, DoorOpen, Eye, Move } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { createHotspot, deleteHotspot, errorMessage, updateHotspot } from '../lib/api';
 import { floorName } from '../lib/floors';
@@ -13,7 +13,7 @@ interface Props {
   /** Ponto tocado (nova passagem) ou passagem existente. */
   target: { point: SpherePoint } | { hotspot: Hotspot };
   /** Passagem recém-criada: segue para marcar a porta de volta. */
-  onCreated: (toRoomId: string) => void;
+  onCreated: (toRoomId: string, kind: Hotspot['kind']) => void;
   onMove: (hotspot: Hotspot) => void;
   onSetArrival: (hotspot: Hotspot) => void;
   onChanged: () => Promise<void>;
@@ -25,6 +25,7 @@ export function HotspotSheet({ fromRoom, rooms, target, onCreated, onMove, onSet
   const options = rooms.filter((r) => r.id !== fromRoom.id);
   const [toRoom, setToRoom] = useState(existing?.to_room_id ?? '');
   const [label, setLabel] = useState(existing?.label ?? '');
+  const [kind, setKind] = useState<Hotspot['kind']>(existing?.kind ?? 'door');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -44,13 +45,13 @@ export function HotspotSheet({ fromRoom, rooms, target, onCreated, onMove, onSet
   function save(e: FormEvent) {
     e.preventDefault();
     if (!toRoom) return setError('Escolha para qual cômodo esta passagem leva.');
-    const data = { to_room_id: toRoom, label: label.trim() };
+    const data = { to_room_id: toRoom, label: label.trim(), kind };
     if ('hotspot' in target) {
       // Mudou o destino: a vista de chegada era do cômodo antigo.
       const reset = toRoom === target.hotspot.to_room_id ? {} : { arrival_yaw: null, arrival_pitch: null };
       void run(() => updateHotspot(target.hotspot.id, { ...data, ...reset }));
     } else {
-      void run(() => createHotspot({ ...data, ...target.point, from_room_id: fromRoom.id }), () => onCreated(toRoom));
+      void run(() => createHotspot({ ...data, ...target.point, from_room_id: fromRoom.id }), () => onCreated(toRoom, kind));
     }
   }
 
@@ -60,6 +61,17 @@ export function HotspotSheet({ fromRoom, rooms, target, onCreated, onMove, onSet
         <p>Para criar uma passagem, adicione pelo menos mais um cômodo.</p>
       ) : (
         <form className="space-y-4" onSubmit={save}>
+          <fieldset>
+            <legend className="rotulo">Aparece como</legend>
+            <div className="grid grid-cols-2 gap-2">
+              {([['door', 'Porta', DoorOpen], ['walk', 'Seta no chão', ChevronsUp]] as const).map(([value, text, Icon]) => (
+                <label key={value} className="flex min-h-12 cursor-pointer items-center gap-2 rounded-xl border-2 border-linha bg-white px-3 font-semibold has-checked:border-noite has-checked:bg-luz/25 has-focus-visible:outline-3 has-focus-visible:outline-luz">
+                  <input type="radio" name="tipo" className="sr-only" checked={kind === value} onChange={() => setKind(value)} />
+                  <Icon className="size-5" aria-hidden /> {text}
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <fieldset>
             <legend className="rotulo">Leva para</legend>
             <div className="grid max-h-64 grid-cols-2 gap-2 overflow-y-auto p-1">

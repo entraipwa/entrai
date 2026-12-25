@@ -6,6 +6,8 @@ import { useSweep } from '../hooks/useSweep';
 interface Props {
   onPhoto: (photo: Blob) => void;
   onClose: () => void;
+  /** Recado antes de começar a foto. */
+  tip?: string;
 }
 
 type Mode = 'sweep' | 'full' | 'photo';
@@ -13,7 +15,7 @@ type Mode = 'sweep' | 'full' | 'photo';
 const startMode = (): Mode => (window.matchMedia('(pointer: coarse)').matches ? 'sweep' : 'photo');
 
 /** Tela de captura: panorâmica girando o celular, foto comum com grade 3x3, câmera do aparelho ou galeria. */
-export function RoomCameraModal({ onPhoto, onClose }: Props) {
+export function RoomCameraModal({ onPhoto, onClose, tip }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const nativeRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
@@ -124,6 +126,7 @@ export function RoomCameraModal({ onPhoto, onClose }: Props) {
           <button type="button" className="flutua absolute top-[max(0.75rem,env(safe-area-inset-top))] left-3" onClick={onClose} aria-label="Fechar câmera">
             <X className="size-5" aria-hidden />
           </button>
+          {tip && !sweeping && status === 'ready' && !captureError && !sweep.error && <p role="status" className="absolute inset-x-4 bottom-4 rounded-xl bg-luz p-3 text-center text-sm font-semibold text-noite">{tip}</p>}
           {!sweeping && (captureError || sweep.error) && <p role="alert" className="absolute inset-x-4 bottom-4 rounded-xl bg-perigo p-3 text-center text-sm">{captureError || sweep.error}</p>}
         </div>
 

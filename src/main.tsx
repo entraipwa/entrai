@@ -4,7 +4,10 @@ import { BrowserRouter } from 'react-router';
 import App from './App';
 import { Splash } from './components/Splash';
 import { AuthProvider } from './hooks/useAuth';
+import { keepUpdated } from './lib/update';
 import './index.css';
+
+keepUpdated();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

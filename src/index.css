@@ -63,6 +63,19 @@
 .passagem-info .passagem-porta { width: 40px; height: 40px; background: var(--color-noite); color: #fff; border-width: 2px; }
 .passagem-editavel .passagem-porta { background: #fff; border-color: var(--color-luz); }
 
+/* Escolhendo um ponto na foto: o toque atravessa os marcadores. */
+.marcadores-presos .psv-marker, .marcadores-presos .psv-marker * { pointer-events: none !important; }
+
+/* Seta de andar: deitada no chão, como se estivesse pintada nele. */
+.passagem-seta { gap: 0; }
+.passagem-seta .passagem-porta {
+  width: 96px; height: 72px; border: 0; border-radius: 0; background: none; box-shadow: none; color: #fff;
+  transform: perspective(170px) rotateX(52deg); transition: color 0.15s;
+}
+.passagem-seta:hover .passagem-porta { transform: perspective(170px) rotateX(52deg) scale(1.08); color: var(--color-luz); }
+.passagem-seta.passagem-editavel .passagem-porta { background: none; color: var(--color-luz); }
+.passagem-seta .passagem-nome { font-size: 12px; padding: 2px 8px; }
+
 /* Entrada do app. A porta da logo fica em 42% x 57%: é por ali que a tela "entra". */
 .entrada {
   position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; overflow: hidden;

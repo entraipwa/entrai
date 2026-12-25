@@ -178,7 +178,7 @@ export function TourScreen({ tour, currentId, onCurrentChange, offline, onRefres
       )}
 
       {task && (
-        <section aria-label="Escolha na foto" className="absolute inset-x-0 bottom-0 z-20 space-y-3 rounded-t-3xl bg-cal p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-noite">
+        <section data-ocupado aria-label="Escolha na foto" className="absolute inset-x-0 bottom-0 z-20 space-y-3 rounded-t-3xl bg-cal p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-noite">
           <p role="status" className="font-semibold">{task.busy ? 'Salvando…' : task.text}</p>
           <ErrorText>{task.error}</ErrorText>
           <div className="flex gap-2">
@@ -208,7 +208,7 @@ export function TourScreen({ tour, currentId, onCurrentChange, offline, onRefres
         </div>
         {(notice || edit?.editing) && (
           <p role="status" className="mx-3 mt-2 rounded-xl bg-luz px-4 py-2.5 text-center text-sm font-semibold text-noite">
-            {notice || 'Toque na foto para criar uma passagem ou informação, ou num ponto para editar.'}
+            {notice || 'Toque na foto para seguir andando, criar uma passagem ou informação, ou num ponto para editar.'}
           </p>
         )}
         <RoomStrip rooms={rooms} currentId={room.id} onSelect={go} onAdd={edit?.onAdd} />

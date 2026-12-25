@@ -9,7 +9,7 @@ const DUPLICATE = '23505';
 const SIGNED_FOR = 24 * 60 * 60;
 const HOUSE = 'id, title, description, purpose, price, area, bedrooms, bathrooms, parking, neighborhood, whatsapp';
 const ROOM = 'id, house_id, name, floor, panorama_url, thumbnail_url, is_equirectangular, tags, sort_order, plan_x, plan_y, before_url, before_is_equirectangular';
-const HOTSPOT = 'id, from_room_id, to_room_id, yaw, pitch, label, arrival_yaw, arrival_pitch';
+const HOTSPOT = 'id, from_room_id, to_room_id, yaw, pitch, label, kind, arrival_yaw, arrival_pitch';
 const INFO = 'id, room_id, yaw, pitch, title, body, image_url';
 
 /** O imóvel não existe, ou quem pediu não tem acesso. Não adianta tentar de novo. */
@@ -156,7 +156,11 @@ export interface NewRoom {
   isEquirectangular: boolean;
   sortOrder: number;
   photo: PreparedPhoto;
+  /** Próximo ponto de um caminho: setas a criar junto com o cômodo. */
+  arrows?: NewHotspot[];
 }
+
+export type NewHotspot = Omit<Hotspot, 'arrival_yaw' | 'arrival_pitch'>;
 
 async function upload(path: string, blob: Blob) {
   const { error } = await supabase.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: true });
@@ -200,6 +204,10 @@ export async function createRoom(id: string, room: NewRoom, stamp: number) {
     });
     return { error: error?.code === DUPLICATE ? null : error };
   });
+  for (const arrow of room.arrows ?? []) {
+    const { error } = await supabase.from('hotspots').insert(arrow);
+    if (error && error.code !== DUPLICATE) throw error;
+  }
 }
 
 /** Troca só a imagem: nome, portas e informações continuam. */

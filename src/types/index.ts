@@ -57,6 +57,8 @@ export interface Hotspot {
   yaw: number;
   pitch: number;
   label: string;
+  /** 'door': porta para outro cômodo. 'walk': seta no chão, para seguir andando. */
+  kind: 'door' | 'walk';
   /** Para onde olhar ao chegar. Vazio = automático. */
   arrival_yaw: number | null;
   arrival_pitch: number | null;

@@ -20,6 +20,7 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
+      injectRegister: false, // quem registra e atualiza é src/lib/update.ts
       includeAssets: ['favicon.png', 'logo.webp', 'apple-touch-icon.png'],
       manifest: {
         name: 'EntrAI: tour virtual 360°',
