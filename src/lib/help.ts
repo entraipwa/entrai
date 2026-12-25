@@ -1,5 +1,5 @@
 // Conteúdo da Ajuda. Um texto por assunto, no passo a passo de quem está usando.
-import { Camera, ChevronsUp, CircleHelp, CloudOff, DoorOpen, Footprints, House, Info, Link2, Map as MapIcon, Rotate3d, Settings, Users, type LucideIcon } from 'lucide-react';
+import { BadgeCheck, Camera, ChevronsUp, CircleHelp, CloudOff, DoorOpen, Footprints, House, Info, Link2, Map as MapIcon, Rotate3d, Settings, SunMedium, Users, type LucideIcon } from 'lucide-react';
 
 export interface Topic {
   id: string;
@@ -55,6 +55,12 @@ export const HELP: Section[] = [
         tips: ['Na panorâmica, 0,5x mostra mais teto e chão, e 1x mostra mais de perto.'],
       },
       {
+        id: 'luz', icon: SunMedium, title: 'Luz, cor e foto borrada',
+        summary: 'O app clareia cômodos escuros e corrige a cor antes de salvar. Também avisa quando a foto parece borrada.',
+        steps: ['Tire ou escolha a foto.', 'Compare tocando em Original e em Luz melhorada. Fica salva a que estiver marcada.', 'Se aparecer o aviso de foto borrada, toque em Refazer a foto, ou salve assim mesmo.'],
+        tips: ['Os botões só aparecem quando há o que melhorar.', 'Para começar sempre pela original, desligue Melhorar a luz das fotos em Ajustes.', 'Acender as luzes ainda dá o melhor resultado.'],
+      },
+      {
         id: 'trocar-foto', icon: Camera, title: 'Trocar a foto e mostrar o antes',
         summary: 'A foto nova entra no lugar da antiga. As portas e informações continuam.',
         steps: ['Abra o cômodo e toque nos três pontinhos.', 'Escolha Editar este cômodo.', 'Troque a foto ou adicione uma foto de antes, para comparar uma reforma.'],
@@ -108,6 +114,12 @@ export const HELP: Section[] = [
         summary: 'Cada cliente pode ter o próprio link, com prazo e senha.',
         steps: ['No imóvel, toque no botão de compartilhar.', 'Crie um link e dê o nome do cliente.', 'Copie, envie ou mostre o QR Code.'],
         tips: ['Desligar um link não afeta os outros.', 'Quem abre o link só visita: não vê os botões de editar.'],
+      },
+      {
+        id: 'marca', icon: BadgeCheck, title: 'Sua marca no tour',
+        summary: 'Seu nome, foto e logo aparecem para quem abre o link, e também no chão das fotos 360°.',
+        steps: ['Toque na sua foto ou inicial, no alto da página inicial.', 'Escolha Sua marca.', 'Preencha o nome, escolha a foto e a logo e toque em Salvar marca.'],
+        tips: ['Vale para todos os seus imóveis, inclusive fotos antigas e links já enviados.', 'Num imóvel em equipe, aparece a marca de quem criou o imóvel.', 'A logo fica melhor em PNG, sem fundo.'],
       },
       {
         id: 'ficha', icon: House, title: 'Preço, WhatsApp e visitas',

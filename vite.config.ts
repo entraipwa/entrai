@@ -45,9 +45,9 @@ export default defineConfig({
         skipWaiting: true,
         runtimeCaching: [
           {
-            // Fotos do bucket privado. O nome do arquivo nunca se repete, então
+            // Fotos dos buckets privados. O nome do arquivo nunca se repete, então
             // vale guardar para sempre.
-            urlPattern: ({ url }) => url.pathname.includes('/storage/v1/object/sign/house-photos/'),
+            urlPattern: ({ url }) => /\/storage\/v1\/object\/sign\/(house-photos|marcas)\//.test(url.pathname),
             handler: 'CacheFirst',
             options: {
               cacheName: 'entraai-fotos',

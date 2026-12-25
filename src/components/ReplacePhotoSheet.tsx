@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { usePreparedPhoto } from '../hooks/usePreparedPhoto';
 import { errorMessage, replaceRoomPhoto, setBeforePhoto } from '../lib/api';
+import { settings } from '../lib/settings';
 import type { TourRoom } from '../types';
 import { ErrorText } from './Feedback';
+import { PhotoCheck } from './PhotoCheck';
 import { PhotoPreview } from './PhotoPreview';
 import { FullPhotoToggle } from './RoomFields';
 import { Sheet } from './Sheet';
@@ -18,15 +20,18 @@ interface Props {
 }
 
 export function ReplacePhotoSheet({ room, photo, mode, onRetake, onChanged, onClose }: Props) {
-  const { prepared, preview, error: photoError } = usePreparedPhoto(photo);
+  // A foto de antes fica como era: clareá-la mudaria a comparação.
+  const [better, setBetter] = useState(mode === 'photo' && settings().improve);
+  const { prepared, preview, quality, working, error: photoError } = usePreparedPhoto(photo, better);
   const [isFull, setIsFull] = useState(false);
   const [keep, setKeep] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const looksFull = prepared?.looksEquirectangular;
   useEffect(() => {
-    if (prepared) setIsFull(prepared.looksEquirectangular);
-  }, [prepared]);
+    if (looksFull !== undefined) setIsFull(looksFull);
+  }, [looksFull]);
 
   async function save() {
     if (!prepared) return;
@@ -47,6 +52,7 @@ export function ReplacePhotoSheet({ room, photo, mode, onRetake, onChanged, onCl
     <Sheet title={`${mode === 'before' ? 'Foto de antes' : 'Nova foto'}: ${room.name}`} onClose={onClose} busy={busy}>
       <div className="space-y-4">
         <PhotoPreview src={preview} failed={photoError !== ''} />
+        <PhotoCheck quality={quality} better={better} onBetter={setBetter} onRetake={onRetake} working={working} disabled={busy} />
         <FullPhotoToggle checked={isFull} onChange={setIsFull} />
         {mode === 'before' ? (
           <p className="text-sm text-musgo">No tour, um botão alterna entre antes e agora, mantendo a direção do olhar. Funciona melhor se as duas fotos forem do mesmo ponto.</p>
@@ -63,7 +69,7 @@ export function ReplacePhotoSheet({ room, photo, mode, onRetake, onChanged, onCl
           </>
         )}
         <ErrorText>{error || photoError}</ErrorText>
-        <button type="button" className="btn-luz w-full" onClick={save} disabled={!prepared || busy}>{busy ? 'Enviando a foto…' : 'Usar esta foto'}</button>
+        <button type="button" className="btn-luz w-full" onClick={save} disabled={!prepared || working || busy}>{busy ? 'Enviando a foto…' : 'Usar esta foto'}</button>
         <button type="button" className="btn-borda w-full" onClick={onRetake} disabled={busy}>Escolher outra</button>
       </div>
     </Sheet>

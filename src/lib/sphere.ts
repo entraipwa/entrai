@@ -1,12 +1,12 @@
 // 360° completo: encaixa fotos do teto e do chão na volta já montada.
-import { LOGO } from './brand';
+import { appDisc, LOGO_DEGREES, markDisc } from './floorLogo';
 import { writePano } from './gpano';
 import { canvasToJpeg } from './image';
 import { canvasOf, type Direction, type Ring } from './sweep';
 
 const RAD = Math.PI / 180;
 /** Raio da logo na base do chão, onde ficariam os pés. */
-const LOGO_RADIUS = 21 * RAD;
+const LOGO_RADIUS = LOGO_DEGREES * RAD;
 const MAX_PIXELS = 16_400_000;
 
 export interface Shot extends Direction {
@@ -392,35 +392,6 @@ async function paint(target: CanvasRenderingContext2D, photos: Placed[], focal: 
   }
 }
 
-/** Disco com a logo, visto de cima. */
-async function logoDisc(): Promise<HTMLCanvasElement> {
-  const size = 1024;
-  const { canvas, ctx } = canvasOf(size, size);
-  const middle = size / 2;
-  // Borda macia, como uma sombra no piso.
-  const shade = ctx.createRadialGradient(middle, middle, middle * 0.8, middle, middle, middle * 0.98);
-  shade.addColorStop(0, 'rgb(12 18 41 / 1)');
-  shade.addColorStop(1, 'rgb(12 18 41 / 0)');
-  ctx.fillStyle = shade;
-  ctx.fillRect(0, 0, size, size);
-  ctx.fillStyle = '#111c3a';
-  ctx.beginPath();
-  ctx.arc(middle, middle, middle * 0.84, 0, 7);
-  ctx.fill();
-  const image = new Image();
-  image.src = LOGO;
-  // Sem a logo (raro), o disco liso ainda esconde os pés.
-  if (await image.decode().then(() => true, () => false)) {
-    const side = size * 0.46;
-    ctx.drawImage(image, middle - side / 2, middle - side * 0.66, side, side);
-    ctx.fillStyle = '#fff';
-    ctx.font = `800 ${size * 0.11}px system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.fillText('EntrAI', middle, middle + size * 0.28);
-  }
-  return canvas;
-}
-
 export async function composeSphere(ring: Ring, shots: Shot[]): Promise<Blob> {
   const width = Math.floor(Math.min(ring.canvas.width, Math.sqrt(MAX_PIXELS * 2)) / 2) * 2;
   const height = width / 2;
@@ -459,8 +430,10 @@ export async function composeSphere(ring: Ring, shots: Shot[]): Promise<Blob> {
     await paint(ctx, placed, ring.focal, upper ? 0 : line(-fade[0]), upper ? line(fade[0]) : height, fade);
   }
   fillHoles(ctx);
-  const disc = await logoDisc();
+  const disc = await appDisc();
   const logo: Placed = { photo: disc.getContext('2d')!.getImageData(0, 0, disc.width, disc.height), pose: { heading: 0, pitch: -Math.PI / 2, roll: 0 } };
   await paint(ctx, [logo], 0.5 / Math.tan(LOGO_RADIUS), Math.round((Math.PI - LOGO_RADIUS * 1.5) * scale), height, null);
-  return writePano(await canvasToJpeg(canvas, 0.93), { fullWidth: width, fullHeight: height, croppedWidth: width, croppedHeight: height, croppedX: 0, croppedY: 0 });
+  const photo = writePano(await canvasToJpeg(canvas, 0.93), { fullWidth: width, fullHeight: height, croppedWidth: width, croppedHeight: height, croppedX: 0, croppedY: 0 });
+  markDisc(photo);
+  return photo;
 }

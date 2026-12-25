@@ -1,6 +1,7 @@
 import { FunctionsHttpError } from '@supabase/supabase-js';
-import type { FloorPlan, Hotspot, House, HouseSummary, InfoPoint, Member, PreparedPhoto, Room, ShareLink, SpherePoint, Stats, Tour } from '../types';
-import { prepareImage } from './image';
+import type { Brand, FloorPlan, Hotspot, House, HouseSummary, InfoPoint, Member, PreparedPhoto, Room, ShareLink, SpherePoint, Stats, Tour } from '../types';
+import { prepareImage, prepareLogo, preparePortrait } from './image';
+import { recall, remember } from './offline';
 import { supabase } from './supabase';
 
 const BUCKET = 'house-photos';
@@ -91,6 +92,8 @@ export async function deleteHouse(id: string) {
 
 // ---------- Tour ----------
 export async function loadTour(houseId: string, userId: string): Promise<Tour> {
+  // Vai junto com o resto, para não atrasar. Sem a marca o tour abre do mesmo jeito.
+  const ownBrand = loadBrand(userId).catch(() => recall<Brand>('marca'));
   const [house, rooms, hotspots, infos, plans] = await Promise.all([
     supabase.from('houses').select(`${HOUSE}, owner_id`).eq('id', houseId).maybeSingle(),
     supabase.from('rooms').select(ROOM).eq('house_id', houseId).order('floor').order('sort_order').order('created_at'),
@@ -113,6 +116,7 @@ export async function loadTour(houseId: string, userId: string): Promise<Tour> {
   ]);
   const { owner_id, ...houseData } = house.data;
   const isOwner = owner_id === userId;
+  const brand = isOwner ? await ownBrand : null;
   let canEdit = isOwner;
   if (!isOwner) {
     const member = await supabase.from('house_members').select('user_id').eq('house_id', houseId).eq('user_id', userId).maybeSingle();
@@ -121,6 +125,7 @@ export async function loadTour(houseId: string, userId: string): Promise<Tour> {
   }
   return {
     house: houseData,
+    brand,
     canEdit,
     isOwner,
     rooms: rooms.data.map((r) => ({
@@ -136,9 +141,10 @@ export async function loadTour(houseId: string, userId: string): Promise<Tour> {
 }
 
 export async function loadSharedTour(token: string, password: string): Promise<Tour> {
-  const data = await callFunction<{ house: House; rooms: Room[]; hotspots: Hotspot[]; infoPoints: InfoPoint[]; floorPlans: FloorPlan[]; expiresAt: string | null }>('tour-publico', { token, password });
+  const data = await callFunction<{ house: House; brand?: BrandRow | null; rooms: Room[]; hotspots: Hotspot[]; infoPoints: InfoPoint[]; floorPlans: FloorPlan[]; expiresAt: string | null }>('tour-publico', { token, password });
   return {
     ...data,
+    brand: data.brand && toBrand(data.brand, data.brand.photo_url, data.brand.logo_url),
     canEdit: false,
     isOwner: false,
     rooms: data.rooms.map((r) => ({ ...r, panoramaSrc: r.panorama_url, thumbnailSrc: r.thumbnail_url, beforeSrc: r.before_url })),
@@ -322,6 +328,84 @@ export async function deleteFloorPlan(houseId: string, plan: FloorPlan) {
   const { error } = await supabase.from('floor_plans').delete().eq('house_id', houseId).eq('floor', plan.floor);
   if (error) throw error;
   await removeFiles([plan.image_url]).catch(() => {});
+}
+
+// ---------- Marca ----------
+const BRANDS = 'marcas';
+interface BrandRow {
+  name: string;
+  tagline: string;
+  photo_url: string | null;
+  logo_url: string | null;
+  on_floor: boolean;
+}
+const toBrand = (row: BrandRow, photoSrc: string | null, logoSrc: string | null): Brand => ({ name: row.name, tagline: row.tagline, onFloor: row.on_floor, photoSrc, logoSrc });
+
+async function readBrand(userId: string): Promise<BrandRow | null> {
+  const { data, error } = await supabase.from('brands').select('name, tagline, photo_url, logo_url, on_floor').eq('user_id', userId).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+export async function loadBrand(userId: string): Promise<Brand | null> {
+  const row = await readBrand(userId);
+  let brand: Brand | null = null;
+  if (row) {
+    const paths = [row.photo_url, row.logo_url].filter((p) => p !== null);
+    const signed = paths.length ? await supabase.storage.from(BRANDS).createSignedUrls(paths, SIGNED_FOR) : { data: [], error: null };
+    if (signed.error) throw signed.error;
+    const src = (path: string | null) => signed.data.find((s) => s.path === path)?.signedUrl || null;
+    brand = toBrand(row, src(row.photo_url), src(row.logo_url));
+  }
+  remember('marca', brand);
+  return brand;
+}
+
+export interface BrandDraft {
+  name: string;
+  tagline: string;
+  onFloor: boolean;
+  /** undefined = manter; null = tirar. */
+  photo: Blob | null | undefined;
+  logo: Blob | null | undefined;
+}
+
+export async function saveBrand(userId: string, draft: BrandDraft) {
+  const previous = await readBrand(userId);
+  const stamp = Date.now();
+  const photo = draft.photo && { path: `${userId}/foto_${stamp}.jpg`, blob: await preparePortrait(draft.photo) };
+  const logo = draft.logo && { path: `${userId}/logo_${stamp}.png`, blob: await prepareLogo(draft.logo) };
+  const files = [photo, logo].filter((f) => f !== null && f !== undefined);
+  const row: BrandRow = {
+    name: draft.name.trim(),
+    tagline: draft.tagline.trim(),
+    on_floor: draft.onFloor,
+    photo_url: photo === undefined ? (previous?.photo_url ?? null) : (photo?.path ?? null),
+    logo_url: logo === undefined ? (previous?.logo_url ?? null) : (logo?.path ?? null),
+  };
+  const store = supabase.storage.from(BRANDS);
+  try {
+    for (const { path, blob } of files) {
+      const { error } = await store.upload(path, blob, { contentType: blob.type, cacheControl: '31536000' });
+      if (error) throw error;
+    }
+    const { error } = await supabase.from('brands').upsert({ user_id: userId, ...row });
+    if (error) throw error;
+  } catch (err) {
+    if (files.length && !isNetworkError(err)) await store.remove(files.map((f) => f.path)).catch(() => {});
+    throw err;
+  }
+  const unused = [previous?.photo_url, previous?.logo_url].filter((p): p is string => Boolean(p) && p !== row.photo_url && p !== row.logo_url);
+  if (unused.length) await store.remove(unused).catch(() => {});
+}
+
+export async function deleteBrand(userId: string) {
+  const previous = await readBrand(userId);
+  const { error } = await supabase.from('brands').delete().eq('user_id', userId);
+  if (error) throw error;
+  const files = [previous?.photo_url, previous?.logo_url].filter((p): p is string => Boolean(p));
+  if (files.length) await supabase.storage.from(BRANDS).remove(files).catch(() => {});
+  remember('marca', null);
 }
 
 // ---------- Links de compartilhamento ----------

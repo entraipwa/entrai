@@ -80,7 +80,7 @@ export function Avatar({ name, src, className = 'size-16 text-2xl' }: { name: st
   return (
     <span className={`relative grid shrink-0 place-items-center overflow-hidden rounded-full bg-luz font-extrabold text-noite ${className}`}>
       {(name.trim()[0] ?? '?').toUpperCase()}
-      {src && <img src={src} alt="" referrerPolicy="no-referrer" className="absolute inset-0 size-full object-cover" onError={(e) => (e.currentTarget.hidden = true)} />}
+      {src && <img key={src} src={src} alt="" referrerPolicy="no-referrer" className="absolute inset-0 size-full object-cover" onError={(e) => (e.currentTarget.hidden = true)} />}
     </span>
   );
 }

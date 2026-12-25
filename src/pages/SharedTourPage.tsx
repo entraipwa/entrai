@@ -1,6 +1,7 @@
 import { MessageCircle } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useParams } from 'react-router';
+import { BrandCard } from '../components/BrandCard';
 import { ErrorText, FullScreenMessage, Loading } from '../components/Feedback';
 import { TourScreen } from '../components/TourScreen';
 import { useTour } from '../hooks/useTour';
@@ -32,7 +33,7 @@ export default function SharedTourPage() {
 
   const house = tour?.house;
   const title = house?.title;
-  const inside = Boolean(house && (started || !hasSheet(house)));
+  const inside = Boolean(house && (started || !(hasSheet(house) || tour?.brand)));
   const roomId = inside ? (tour!.rooms.find((r) => r.id === currentId) ?? tour!.rooms[0])?.id : undefined;
 
   useEffect(() => {
@@ -109,6 +110,7 @@ export default function SharedTourPage() {
         )}
         {house.description && <p className="whitespace-pre-line text-white/90">{house.description}</p>}
         <div className="mt-auto grid gap-3 pt-4">
+          {tour.brand && <BrandCard brand={tour.brand} />}
           <button type="button" className="btn-luz" onClick={() => setStarted(true)}>Entrar no imóvel</button>
           {contactUrl && <a className="btn border border-white/40" href={contactUrl} target="_blank" rel="noopener noreferrer"><MessageCircle className="size-5" aria-hidden /> Falar no WhatsApp</a>}
         </div>

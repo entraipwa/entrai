@@ -5,12 +5,14 @@ import { AutorotatePlugin } from '@photo-sphere-viewer/autorotate-plugin';
 import { GyroscopePlugin } from '@photo-sphere-viewer/gyroscope-plugin';
 import { MarkersPlugin, type MarkerConfig } from '@photo-sphere-viewer/markers-plugin';
 import { VisibleRangePlugin } from '@photo-sphere-viewer/visible-range-plugin';
+import { CanvasTexture, CircleGeometry, Mesh, MeshBasicMaterial } from 'three';
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { validArea, type PanoArea } from '../lib/gpano';
+import { brandDisc, LOGO_DEGREES } from '../lib/floorLogo';
 import { arrivalView, buildPanoData, maxFovFor, MIN_FOV, startFov } from '../lib/panorama';
 import { settings } from '../lib/settings';
 import { SoftEdgesAdapter } from '../lib/softEdges';
-import type { Hotspot, SpherePoint, TourInfoPoint, TourRoom } from '../types';
+import type { Brand, Hotspot, SpherePoint, TourInfoPoint, TourRoom } from '../types';
 
 export interface TourViewerHandle {
   /** Liga ou desliga o giroscópio. Devolve se ficou ligado. */
@@ -25,6 +27,8 @@ interface Props {
   rooms: TourRoom[];
   hotspots: Hotspot[];
   infoPoints: TourInfoPoint[];
+  /** Marca no chão das fotos que mostram o chão inteiro. */
+  brand?: Brand | null;
   /** Ao abrir o cômodo, olha para cá em vez da vista de chegada. */
   focus?: SpherePoint | null;
   /** Sem portas nem informações (foto de "antes"). */
@@ -92,7 +96,7 @@ function limitFov(viewer: Viewer, pano: PanoData | null) {
 }
 
 export function TourViewer(props: Props) {
-  const { ref, room, rooms, hotspots, infoPoints, bare, editing, markersLocked, playing, onRefresh } = props;
+  const { ref, brand, room, rooms, hotspots, infoPoints, bare, editing, markersLocked, playing, onRefresh } = props;
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Viewer | null>(null);
   const loadedRef = useRef<string | null>(null);
@@ -105,6 +109,9 @@ export function TourViewer(props: Props) {
   const usedDoorRef = useRef<string | null>(null);
   /** Abertura antes do avanço da seta, para chegar com a mesma. */
   const fovRef = useRef<number | null>(null);
+  const floorRef = useRef<Mesh | null>(null);
+  /** A foto na tela mostra o chão até embaixo dos pés. */
+  const hasFloorRef = useRef(false);
   const [loadedId, setLoadedId] = useState<string | null>(null);
   /** Até a primeira foto abrir, mostra a miniatura no lugar da tela vazia. */
   const [opened, setOpened] = useState(false);
@@ -183,6 +190,45 @@ export function TourViewer(props: Props) {
     };
   }, []);
 
+  // Marca no chão: um disco dentro da esfera, por cima da foto. Continua ao trocar de cômodo.
+  const mark = brand?.onFloor ? brand : null;
+  const markKey = mark && [mark.name, mark.photoSrc, mark.logoSrc].map((v) => withoutSignature(v ?? '')).join('|');
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || !mark) return;
+    let mesh: Mesh<CircleGeometry, MeshBasicMaterial> | null = null;
+    let cancelled = false;
+    void brandDisc(mark).then((canvas) => {
+      if (cancelled) return;
+      const texture = new CanvasTexture(canvas);
+      // Sem colorSpace: o viewer mostra as cores como estão no arquivo, e converter escureceria a logo.
+      texture.anisotropy = 4;
+      // Um pouco maior que o disco gravado na foto, para cobri-lo por inteiro.
+      const below = 5;
+      mesh = new Mesh(new CircleGeometry(below * Math.tan(((LOGO_DEGREES + 1) * Math.PI) / 180), 64), new MeshBasicMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false }));
+      mesh.position.y = -below;
+      // Deitado, virado para cima, com o texto em pé para quem olha para o começo da foto.
+      mesh.rotation.set(-Math.PI / 2, 0, Math.PI);
+      mesh.renderOrder = 100;
+      mesh.visible = hasFloorRef.current;
+      floorRef.current = mesh;
+      viewer.renderer.addObject(mesh);
+      viewer.needsUpdate();
+    });
+    return () => {
+      cancelled = true;
+      if (!mesh) return;
+      floorRef.current = null;
+      if (viewerRef.current === viewer) {
+        viewer.renderer.removeObject(mesh);
+        viewer.needsUpdate();
+      }
+      mesh.material.map?.dispose();
+      mesh.material.dispose();
+      mesh.geometry.dispose();
+    };
+  }, [markKey]);
+
   // Troca de cômodo com um esmaecer curto.
   const photoKey = withoutSignature(room.panoramaSrc);
   useEffect(() => {
@@ -209,6 +255,8 @@ export function TourViewer(props: Props) {
       const options: PanoramaOptions = {
         panoData: (image, xmp) => {
           shownPano = validArea(xmp, image.width, image.height) ? { isEquirectangular: true, ...pick(xmp) } : buildPanoData(image.width, image.height, room.is_equirectangular);
+          hasFloorRef.current = shownPano.croppedWidth === shownPano.fullWidth && shownPano.croppedY! + shownPano.croppedHeight! >= shownPano.fullHeight! * 0.98;
+          if (floorRef.current) floorRef.current.visible = hasFloorRef.current;
           // O zoom é relativo à abertura máxima, que depende desta foto.
           if (viewer.state.ready) limitFov(viewer, shownPano);
           const box = containerRef.current!;

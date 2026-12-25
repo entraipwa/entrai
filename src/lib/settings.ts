@@ -6,6 +6,8 @@ export interface Settings {
   intro: boolean;
   /** Vibra ao tirar cada foto. */
   vibrate: boolean;
+  /** Clareia e corrige a cor das fotos novas. */
+  improve: boolean;
   /** Não baixa os outros cômodos antes da hora. */
   saveData: boolean;
   /** Segundos em cada cômodo no passeio automático. */
@@ -14,7 +16,7 @@ export interface Settings {
 
 const KEY = 'entrai-ajustes';
 export const STAY_OPTIONS = [8, 12, 20, 30];
-const DEFAULTS: Settings = { intro: true, vibrate: true, saveData: false, stay: 12 };
+const DEFAULTS: Settings = { intro: true, vibrate: true, improve: true, saveData: false, stay: 12 };
 const listeners = new Set<() => void>();
 
 function read(): Settings {

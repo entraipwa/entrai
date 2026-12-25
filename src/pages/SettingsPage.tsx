@@ -1,4 +1,4 @@
-import { Aperture, CircleHelp, CloudUpload, Download, HardDrive, KeyRound, LogOut, RefreshCw, Smartphone, Sparkles, Timer, Vibrate, Wifi } from 'lucide-react';
+import { Aperture, BadgeCheck, CircleHelp, CloudUpload, Download, HardDrive, KeyRound, LogOut, RefreshCw, Smartphone, Sparkles, SunMedium, Timer, Vibrate, Wifi } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { ErrorText } from '../components/Feedback';
@@ -72,11 +72,16 @@ export function SettingsPage() {
         <button type="button" className="btn mt-4 min-h-11 bg-white px-4 text-sm text-noite" onClick={() => { setName(profile?.name ?? ''); setError(''); setPanel('name'); }}>Mudar o nome</button>
       </HeroCard>
 
+      <MenuGroup title="Seus tours">
+        <MenuRow icon={BadgeCheck} label="Sua marca" detail="Seu nome, foto e logo para o cliente ver" onClick={() => navigate('/marca')} />
+      </MenuGroup>
+
       <MenuGroup title="Aprender">
         <MenuRow icon={CircleHelp} label="Ajuda" detail="Como fotografar, ligar os cômodos e compartilhar" onClick={() => navigate('/ajuda')} />
       </MenuGroup>
 
       <MenuGroup title="Câmera e tour">
+        <MenuSwitch icon={SunMedium} label="Melhorar a luz das fotos" detail="Clareia e corrige a cor das fotos novas" checked={settings.improve} onChange={(improve) => changeSettings({ improve })} />
         <MenuSwitch icon={Vibrate} label="Vibrar ao fotografar" checked={settings.vibrate} onChange={(vibrate) => changeSettings({ vibrate })} />
         <MenuRow
           icon={Timer} label="Passeio automático" detail="Tempo em cada cômodo" value={`${settings.stay} s`}

@@ -87,8 +87,21 @@ export interface TourFloorPlan extends FloorPlan {
   imageSrc: string;
 }
 
+/** Marca de quem anuncia, mostrada ao cliente. */
+export interface Brand {
+  name: string;
+  /** Ex.: "Corretora, CRECI 12345". */
+  tagline: string;
+  photoSrc: string | null;
+  logoSrc: string | null;
+  /** No chão das fotos 360°, no lugar da logo do app. */
+  onFloor: boolean;
+}
+
 export interface Tour {
   house: House;
+  /** De quem criou o imóvel. A equipe não recebe. */
+  brand?: Brand | null;
   rooms: TourRoom[];
   hotspots: Hotspot[];
   infoPoints: TourInfoPoint[];
@@ -131,4 +144,11 @@ export interface PreparedPhoto {
   width: number;
   height: number;
   looksEquirectangular: boolean;
+}
+
+export interface PhotoQuality {
+  /** Há o que clarear ou corrigir na cor. */
+  canImprove: boolean;
+  tooDark: boolean;
+  blurry: boolean;
 }

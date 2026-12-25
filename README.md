@@ -32,6 +32,12 @@ Na câmera do app, **360°** faz a volta e depois as fotos do teto e do chão, g
 
 A foto (ou inicial) no alto da página inicial abre os **Ajustes**: nome, vibração, tempo do passeio automático, lentes, instalação, fotos guardadas, versão e sair. O **?** abre a **Ajuda**, com busca; os textos ficam em `lib/help.ts` e devem mudar junto com o app.
 
+## Luz, cor e marca
+
+Antes de salvar, a foto é medida no aparelho (`lib/enhance.ts`): se faltar luz ou a cor estiver puxada, entra a versão melhorada, e um botão volta à original. O mesmo arquivo mede a nitidez para avisar quando a foto parece borrada.
+
+Em **Ajustes > Sua marca** ficam nome, frase, foto e logo de quem anuncia. O link do cliente mostra tudo isso, e o tour desenha a marca no chão por cima da foto (`lib/floorLogo.ts`): trocar a logo vale na hora para fotos antigas.
+
 ## Sem internet
 
 Imóveis novos e cômodos novos ficam guardados no aparelho e sobem sozinhos quando a conexão volta (com o app aberto). Editar o que já existe, incluir portas e trocar fotos precisam de internet.

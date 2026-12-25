@@ -2,8 +2,10 @@ import { ArrowLeft, Compass, History, Map as MapIcon, MessageCircle, Pause, Play
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { floorName } from '../lib/floors';
 import type { Hotspot, SpherePoint, Tour, TourInfoPoint } from '../types';
+import { BrandCard } from './BrandCard';
 import { ErrorText } from './Feedback';
 import { FloorPlanView } from './FloorPlanView';
+import { Avatar } from './Menu';
 import { MiniMap } from './MiniMap';
 import { RoomStrip } from './RoomStrip';
 import { Sheet } from './Sheet';
@@ -60,7 +62,10 @@ export function TourScreen({ tour, currentId, onCurrentChange, offline, onRefres
   const [openInfo, setOpenInfo] = useState<TourInfoPoint | null>(null);
   const [beforeId, setBeforeId] = useState<string | null>(null);
   const [planOpen, setPlanOpen] = useState(false);
+  const [brandOpen, setBrandOpen] = useState(false);
   const [notice, setNotice] = useState('');
+  /** Só o cliente vê quem anuncia. */
+  const brand = edit ? null : tour.brand;
   const hasMotion = 'DeviceOrientationEvent' in window && window.matchMedia('(pointer: coarse)').matches;
 
   const room = rooms.find((r) => r.id === currentId) ?? rooms[0];
@@ -70,7 +75,7 @@ export function TourScreen({ tour, currentId, onCurrentChange, offline, onRefres
   const showBefore = beforeId === room.id && Boolean(room.beforeSrc) && !edit?.editing && !task;
   const shown = showBefore ? { ...room, panoramaSrc: room.beforeSrc!, is_equirectangular: room.before_is_equirectangular } : room;
   const plan = floorPlans.find((p) => p.floor === room.floor && p.imageSrc);
-  const autoplay = playing && !edit?.editing && !task && !openInfo && !planOpen;
+  const autoplay = playing && !edit?.editing && !task && !openInfo && !planOpen && !brandOpen;
   const visibleHotspots = task?.hiddenId ? hotspots.filter((h) => h.id !== task.hiddenId) : hotspots;
   const visibleInfos = task?.hiddenId ? infoPoints.filter((i) => i.id !== task.hiddenId) : infoPoints;
 
@@ -129,6 +134,7 @@ export function TourScreen({ tour, currentId, onCurrentChange, offline, onRefres
       <TourViewer
         ref={viewer}
         room={shown}
+        brand={tour.brand}
         bare={showBefore}
         rooms={rooms}
         hotspots={visibleHotspots}
@@ -150,6 +156,11 @@ export function TourScreen({ tour, currentId, onCurrentChange, offline, onRefres
       <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start gap-2 bg-linear-to-b from-noite/80 to-transparent px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-8 [&_button]:pointer-events-auto">
         {onExit && !task && (
           <button type="button" className="flutua" onClick={onExit} aria-label="Voltar aos imóveis"><ArrowLeft className="size-5" aria-hidden /></button>
+        )}
+        {brand && (
+          <button type="button" className="rounded-full border-2 border-white/80" onClick={() => setBrandOpen(true)} aria-label={`Quem anuncia: ${brand.name}`}>
+            <Avatar name={brand.name} src={brand.photoSrc ?? brand.logoSrc ?? undefined} className="size-11 text-lg" />
+          </button>
         )}
         <div className="min-w-0 flex-1 px-1 text-shadow-md">
           <h1 className="truncate text-lg leading-tight font-bold">{room.name}</h1>
@@ -220,6 +231,12 @@ export function TourScreen({ tour, currentId, onCurrentChange, offline, onRefres
             {openInfo.imageSrc && <img src={openInfo.imageSrc} alt="" crossOrigin="anonymous" className="max-h-[50dvh] w-full rounded-2xl bg-white object-contain" />}
             {openInfo.body && <p className="whitespace-pre-line">{openInfo.body}</p>}
           </div>
+        </Sheet>
+      )}
+      {brandOpen && brand && (
+        <Sheet title="Quem anuncia" onClose={() => setBrandOpen(false)}>
+          <div className="rounded-3xl bg-noite p-2 text-white"><BrandCard brand={brand} /></div>
+          {contactUrl && <a className="btn-luz mt-4 w-full" href={contactUrl} target="_blank" rel="noopener noreferrer"><MessageCircle className="size-5" aria-hidden /> Falar no WhatsApp</a>}
         </Sheet>
       )}
       {planOpen && plan && (
