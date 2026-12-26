@@ -1,4 +1,6 @@
-# EntrAI
+# EntrAI (endereço antigo)
+
+**O app mudou para <https://entrai.github.io/> e o código para [entrai/entrai.github.io](https://github.com/entrai/entrai.github.io).** Este repositório só leva os links antigos ao endereço novo (script no `index.html`). Não o apague: os links já enviados a clientes passam por ele.
 
 PWA de tour virtual 360°: fotografe os cômodos, ligue as portas e compartilhe um link para passear pelo imóvel.
 

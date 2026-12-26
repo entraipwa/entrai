@@ -9,6 +9,31 @@
     <meta name="referrer" content="no-referrer" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- Endereço antigo: leva ao novo, na mesma página. Se houver foto esperando
+         envio neste aparelho (só este endereço a enxerga), o app abre, envia e só depois muda. -->
+    <script>
+      (function () {
+        var NOVO = 'https://entrai.github.io';
+        var ocupado = function () { return document.querySelector('dialog[open], [data-ocupado], input:focus, textarea:focus') !== null; };
+        var mudar = function () { location.replace(NOVO + location.pathname.replace(/^\/entrai(?=\/|$)/, '') + location.search + location.hash); };
+        var conferir = function (abrindo) {
+          if (!navigator.onLine || (!abrindo && ocupado())) return;
+          var pedido;
+          try { pedido = indexedDB.open('entraai'); } catch (e) { return mudar(); }
+          // Banco inexistente: nunca houve fila. Desfaz a criação e muda.
+          pedido.onupgradeneeded = function () { pedido.transaction.abort(); };
+          pedido.onerror = function (e) { e.preventDefault(); mudar(); };
+          pedido.onsuccess = function () {
+            var db = pedido.result;
+            var total = db.transaction('fila').objectStore('fila').count();
+            total.onsuccess = function () { db.close(); if (total.result === 0) mudar(); };
+            total.onerror = function () { db.close(); };
+          };
+        };
+        conferir(true);
+        setInterval(conferir, 3000);
+      })();
+    </script>
     <title>EntrAI</title>
     <style>#root:empty { position: fixed; inset: 0; background: #111c3a; }</style>
   </head>
