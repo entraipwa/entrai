@@ -22,7 +22,8 @@ jobs:
       VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
       VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
       VITE_SHARE_BASE: ${{ vars.VITE_SHARE_BASE }}
-      BASE_PATH: /${{ github.event.repository.name }}/
+      # Repositório <conta>.github.io fica na raiz; qualquer outro, numa subpasta.
+      BASE_PATH: ${{ endsWith(github.event.repository.name, '.github.io') && '/' || format('/{0}/', github.event.repository.name) }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
